@@ -1,0 +1,2583 @@
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import router from './router'
+import App from './App.vue'
+import './styles/global.css'
+
+const app = createApp(App)
+app.use(createPinia())
+app.use(router)
+app.mount('#app')
+<script setup lang="ts">
+import { computed, onMounted } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const route = useRoute()
+const authStore = useAuthStore()
+
+// 初始化：恢复登录状态
+onMounted(() => {
+  const restored = authStore.restoreSession()
+  if (!restored && route.path !== '/login') {
+    router.push('/login')
+  }
+})
+
+// 根据路由 meta.portal 判断当前所在端口
+const portal = computed(() => (route.meta.portal as string) || 'resident')
+
+// 登录页不显示导航
+const isLoginPage = computed(() => route.path === '/login')
+
+// ============ 👤 居民端 底部导航 ============
+const residentTabs = [
+  { portal: 'resident', path: '/home', icon: '🏠', label: '首页' },
+  { portal: 'resident', path: '/community', icon: '👥', label: '社区' },
+  { portal: 'resident', path: '/report', icon: '📸', label: '上报' },
+  { portal: 'resident', path: '/knowledge', icon: '📚', label: '知识' },
+  { portal: 'resident', path: '/mine', icon: '👤', label: '我的' },
+]
+
+// ============ 🏢 物业端 底部导航 ============
+const propertyTabs = [
+  { portal: 'property', path: '/property/home', icon: '📊', label: '工作台' },
+  { portal: 'property', path: '/property/device-manager', icon: '📡', label: '设备' },
+  { portal: 'property', path: '/property/workorders', icon: '📋', label: '工单' },
+  { portal: 'property', path: '/property/alerts', icon: '🔔', label: '告警' },
+  { portal: 'property', path: '/property/mine', icon: '👷', label: '我的' },
+]
+
+// ============ 🛡️ 管理端 底部导航 ============
+const govTabs = [
+  { portal: 'gov', path: '/gov/overview', icon: '📊', label: '总览' },
+  { portal: 'gov', path: '/gov/supervision', icon: '📋', label: '监督' },
+  { portal: 'gov', path: '/gov/analysis', icon: '📈', label: '分析' },
+  { portal: 'gov', path: '/gov/simulation', icon: '🔬', label: '模拟' },
+]
+
+// 哪些路由需要显示底部导航
+const residentPaths = residentTabs.map(t => t.path)
+const propertyPaths = propertyTabs.map(t => t.path)
+const govPaths = propertyTabs.map(() => '').length > 0  // just checking portal
+
+const showTabBar = computed(() => {
+  if (isLoginPage.value) return false
+  if (portal.value === 'resident') return residentPaths.includes(route.path)
+  if (portal.value === 'property') return propertyPaths.includes(route.path)
+  if (portal.value === 'gov') return ['/gov/overview', '/gov/supervision', '/gov/analysis', '/gov/simulation'].includes(route.path)
+  return false
+})
+
+const currentTabs = computed(() => {
+  if (portal.value === 'property') return propertyTabs
+  if (portal.value === 'gov') return govTabs
+  return residentTabs
+})
+
+function switchTab(tab: { path: string }) {
+  router.push(tab.path)
+}
+</script>
+
+<template>
+  <div class="app-shell">
+    <router-view />
+
+    <!-- 底部导航（三端各自独立） -->
+    <div v-if="showTabBar" class="tab-bar" :class="{
+      'tab-bar-property': portal === 'property',
+      'tab-bar-gov': portal === 'gov',
+    }">
+      <div
+        v-for="tab in currentTabs"
+        :key="tab.path"
+        class="tab-item"
+        :class="{ active: route.path === tab.path }"
+        @click="switchTab(tab)"
+      >
+        <span class="tab-icon">{{ tab.icon }}</span>
+        <span class="tab-label">{{ tab.label }}</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.app-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.tab-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--tab-height);
+  background: var(--bg-white);
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  border-top: 1px solid var(--border);
+  padding-bottom: var(--safe-area-bottom, 0);
+  z-index: 100;
+}
+
+.tab-bar-property {
+  background: #f8fafc;
+  border-top: 2px solid #3498db33;
+}
+
+.tab-bar-gov {
+  background: #fafbfc;
+  border-top: 2px solid #e74c3c22;
+}
+
+.tab-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 14px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.tab-icon {
+  font-size: 22px;
+  transition: transform 0.2s;
+}
+
+.tab-label {
+  font-size: 10px;
+  color: var(--text-secondary);
+  transition: color 0.2s;
+}
+
+.tab-item.active .tab-label {
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.tab-item.active .tab-icon {
+  transform: scale(1.1);
+}
+
+.tab-item:active {
+  opacity: 0.7;
+}
+</style>
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+
+const routes: RouteRecordRaw[] = [
+  // ============ 登录 ============
+  { path: '/login', name: 'Login', component: () => import('@/views/Login.vue'), meta: { title: '登录', noAuth: true } },
+
+  // ============ 入口重定向 ============
+  { path: '/', redirect: '/home' },
+
+  // ============ 👤 居民端 ============
+  {
+    path: '/home', name: 'Home',
+    component: () => import('@/views/Home.vue'),
+    meta: { title: '高层住宅智慧消防监测系统', portal: 'resident' },
+  },
+  {
+    path: '/door-monitor', name: 'DoorMonitor',
+    component: () => import('@/views/DoorMonitor.vue'),
+    meta: { title: '三门监测', portal: 'resident' },
+  },
+  {
+    path: '/hallway-safety', name: 'HallwaySafety',
+    component: () => import('@/views/HallwaySafety.vue'),
+    meta: { title: '楼道安全', portal: 'resident' },
+  },
+  {
+    path: '/alert-center', name: 'AlertCenter',
+    component: () => import('@/views/AlertCenter.vue'),
+    meta: { title: '告警中心', portal: 'resident' },
+  },
+  {
+    path: '/alert/:id', name: 'AlertDetail',
+    component: () => import('@/views/AlertDetail.vue'),
+    meta: { title: '告警详情', portal: 'resident' },
+  },
+  {
+    path: '/report', name: 'Report',
+    component: () => import('@/views/Report.vue'),
+    meta: { title: '隐患上报', portal: 'resident' },
+  },
+  {
+    path: '/knowledge', name: 'Knowledge',
+    component: () => import('@/views/Knowledge.vue'),
+    meta: { title: '消防知识', portal: 'resident' },
+  },
+  {
+    path: '/knowledge/:id', name: 'KnowledgeDetail',
+    component: () => import('@/views/KnowledgeDetail.vue'),
+    meta: { title: '知识详情', portal: 'resident' },
+  },
+  {
+    path: '/quiz', name: 'Quiz',
+    component: () => import('@/views/Quiz.vue'),
+    meta: { title: '消防答题', portal: 'resident' },
+  },
+  {
+    path: '/mine', name: 'Mine',
+    component: () => import('@/views/Mine.vue'),
+    meta: { title: '个人中心', portal: 'resident' },
+  },
+
+  // ============ 🏢 物业端 ============
+  {
+    path: '/property/home', name: 'PropertyHome',
+    component: () => import('@/views/property/PropertyHome.vue'),
+    meta: { title: '物业工作台', portal: 'property' },
+  },
+  {
+    path: '/property/camera', name: 'CameraMonitor',
+    component: () => import('@/views/property/CameraMonitor.vue'),
+    meta: { title: 'AI视频监控', portal: 'property' },
+  },
+  {
+    path: '/property/devices', name: 'PropertyDevices',
+    component: () => import('@/views/property/PropertyDevices.vue'),
+    meta: { title: '设备管理', portal: 'property' },
+  },
+  {
+    path: '/property/alerts', name: 'PropertyAlerts',
+    component: () => import('@/views/property/PropertyAlerts.vue'),
+    meta: { title: '告警处理', portal: 'property' },
+  },
+  {
+    path: '/property/reports', name: 'PropertyReports',
+    component: () => import('@/views/property/PropertyReports.vue'),
+    meta: { title: '居民上报处理', portal: 'property' },
+  },
+  {
+    path: '/property/mine', name: 'PropertyMine',
+    component: () => import('@/views/property/PropertyMine.vue'),
+    meta: { title: '物业中心', portal: 'property' },
+  },
+
+  // ============ 🛡️ 管理端 ============
+  {
+    path: '/gov/overview', name: 'GovOverview',
+    component: () => import('@/views/gov/GovOverview.vue'),
+    meta: { title: '辖区总览', portal: 'gov' },
+  },
+  {
+    path: '/gov/supervision', name: 'GovSupervision',
+    component: () => import('@/views/gov/GovSupervision.vue'),
+    meta: { title: '监督台账', portal: 'gov' },
+  },
+  {
+    path: '/gov/analysis', name: 'GovAnalysis',
+    component: () => import('@/views/gov/GovAnalysis.vue'),
+    meta: { title: '数据分析', portal: 'gov' },
+  },
+
+  // ============ 🏢 物业端：设备管理中心 ============
+  {
+    path: '/property/device-manager', name: 'DeviceManager',
+    component: () => import('@/views/property/DeviceManager.vue'),
+    meta: { title: '设备管理中心', portal: 'property' },
+  },
+
+  // ============ 🏢 物业端：治理闭环 ============
+  {
+    path: '/property/workorders', name: 'WorkOrderCenter',
+    component: () => import('@/views/property/WorkOrderCenter.vue'),
+    meta: { title: '工单中心 · 整改闭环', portal: 'property' },
+  },
+
+  // ============ 💰 通用：财税激励 ============
+  {
+    path: '/fiscal-incentive', name: 'FiscalIncentive',
+    component: () => import('@/views/FiscalIncentive.vue'),
+    meta: { title: '财税激励与治理成效', portal: 'resident' },
+  },
+
+  // ============ 🚪 通用：三门专题 ============
+  {
+    path: '/three-door-center', name: 'ThreeDoorCenter',
+    component: () => import('@/views/ThreeDoorCenter.vue'),
+    meta: { title: '三门专题治理', portal: 'resident' },
+  },
+
+  // ============ 🛡️ 管理端：政策模拟 ============
+  {
+    path: '/gov/simulation', name: 'PolicySimulation',
+    component: () => import('@/views/gov/PolicySimulation.vue'),
+    meta: { title: '政策模拟沙盘', portal: 'gov' },
+  },
+
+  // ============ 🚀 通用：落地指南 ============
+  {
+    path: '/deployment-guide', name: 'DeploymentGuide',
+    component: () => import('@/views/DeploymentGuide.vue'),
+    meta: { title: '落地就绪评估与部署指南', portal: 'resident' },
+  },
+
+  // ============ 📅 通用：值班管理 ============
+  {
+    path: '/duty-roster', name: 'DutyRoster',
+    component: () => import('@/views/DutyRoster.vue'),
+    meta: { title: '值班管理与通讯录', portal: 'resident' },
+  },
+
+  // ============ 🤝 通用：协同处置 ============
+  {
+    path: '/collaboration', name: 'CollaborationHub',
+    component: () => import('@/views/CollaborationHub.vue'),
+    meta: { title: '协同处置中心', portal: 'resident' },
+  },
+
+  // ============ 👥 居民端：社区动态 ============
+  {
+    path: '/community', name: 'Community',
+    component: () => import('@/views/Community.vue'),
+    meta: { title: '社区动态', portal: 'resident' },
+  },
+
+  // ============ 🔒 通用：系统架构 ============
+  {
+    path: '/system-capability', name: 'SystemCapability',
+    component: () => import('@/views/SystemCapability.vue'),
+    meta: { title: '系统容量与架构', portal: 'resident' },
+  },
+  {
+    path: '/database-schema', name: 'DatabaseSchema',
+    component: () => import('@/views/DatabaseSchema.vue'),
+    meta: { title: '数据库架构设计', portal: 'resident' },
+  },
+
+  // ============ 🔒 通用：数据安全中心 ============
+  {
+    path: '/security', name: 'SecurityCenter',
+    component: () => import('@/views/SecurityCenter.vue'),
+    meta: { title: '数据安全与隐私保护', portal: 'resident' },
+  },
+]
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes,
+})
+
+router.beforeEach((to, from) => {
+  document.title = (to.meta.title as string) || '高层住宅智慧消防监测系统'
+
+  // 登录页无需鉴权
+  if (to.meta.noAuth) return true
+
+  // 检查登录状态
+  const authData = localStorage.getItem('auth')
+  if (!authData) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  // 角色权限校验
+  try {
+    const auth = JSON.parse(authData)
+    const portal = to.meta.portal as string | undefined
+
+    // 物业端路由只能物业/管理员访问
+    if (portal === 'property' && auth.userRole === 'resident') {
+      return { path: '/home' }
+    }
+    // 管理端路由只能管理员访问
+    if (portal === 'gov' && auth.userRole !== 'admin') {
+      return { path: '/home' }
+    }
+  } catch {
+    return { path: '/login' }
+  }
+
+  return true
+})
+
+export default router
+// ==================== 三门（Three Doors）类型定义 ====================
+
+/** 门的类型 */
+export type DoorType = 'fire_door' | 'unit_door' | 'garage_door'
+
+/** 门的状态 */
+export type DoorStatus = 'normal' | 'abnormal' | 'offline'
+
+/** 门设备信息 */
+export interface DoorDevice {
+  id: string
+  type: DoorType
+  name: string
+  location: string           // 具体位置，如 "3栋1单元15层"
+  floor: number
+  unit: string
+  status: DoorStatus
+  isClosed: boolean          // 是否关闭
+  lastCheckTime: string      // 最后检测时间
+  installDate: string        // 安装日期
+  sensorData: DoorSensorData
+  history: DoorStatusHistory[]
+}
+
+/** 门传感器数据 */
+export interface DoorSensorData {
+  temperature: number        // 温度(°C)
+  smoke: number              // 烟雾浓度(ppm)
+  battery: number            // 电池电量(%)
+  signalStrength: number     // 信号强度(%)
+  openDuration: number       // 当前开启时长(秒)，0表示已关闭
+}
+
+/** 门状态历史记录 */
+export interface DoorStatusHistory {
+  time: string
+  status: DoorStatus
+  isClosed: boolean
+  temperature: number
+}
+
+// ==================== 楼道安全类型定义 ====================
+
+/** 楼道监测点 */
+export interface HallwayMonitor {
+  id: string
+  location: string           // 位置
+  floor: number
+  smokeLevel: number         // 烟雾浓度(ppm)
+  temperature: number        // 温度(°C)
+  hasObstacle: boolean       // 是否有杂物堆积
+  hasEbike: boolean          // 是否有电动车
+  cableWellStatus: 'sealed' | 'damaged' | 'open'  // 电缆井防火封堵状态
+  lastCheckTime: string
+}
+
+// ==================== 告警类型定义 ====================
+
+/** 告警类型 */
+export type AlertType = 'fire' | 'smoke' | 'door_open' | 'obstacle' | 'ebike' | 'cable_well' | 'temperature' | 'battery_low' | 'other'
+
+/** 告警严重程度 */
+export type AlertSeverity = 'critical' | 'warning' | 'info'
+
+/** 告警处理状态 */
+export type AlertStatus = 'pending' | 'processing' | 'resolved'
+
+/** 告警记录 */
+export interface Alert {
+  id: string
+  type: AlertType
+  severity: AlertSeverity
+  title: string
+  description: string
+  location: string
+  relatedDoorId?: string
+  time: string
+  status: AlertStatus
+  handledBy?: string
+  handleTime?: string
+  handleNote?: string
+  image?: string
+}
+
+// ==================== 隐患上报类型定义 ====================
+
+/** 上报类型 */
+export type ReportType = 'door_not_closed' | 'obstacle' | 'ebike' | 'smoke_smell' | 'cable_well' | 'fire_extinguisher' | 'other'
+
+/** 居民隐患上报 */
+/** 评论 */
+export interface ReportComment {
+  id: string
+  userId: string
+  userName: string       // 居民看到脱敏名，物业/管理看到实名
+  displayName: string     // 脱敏名（如"张**"）
+  content: string
+  time: string
+  isProperty: boolean     // 是否物业回复
+}
+
+/** 居民隐患上报 */
+export interface HazardReport {
+  id: string
+  userId: string
+  userName: string        // 真名（仅物业/管理可见）
+  displayName: string     // 脱敏名（如"张**"，居民之间看到）
+  type: ReportType
+  description: string
+  location: string
+  images: string[]
+  time: string
+  status: AlertStatus
+  handlerNote?: string
+  likes: number           // 点赞数
+  likedBy: string[]       // 点赞用户ID列表
+  comments: ReportComment[] // 评论列表
+}
+
+// ==================== 消防知识类型定义 ====================
+
+/** 消防知识文章 */
+export interface KnowledgeArticle {
+  id: string
+  title: string
+  summary: string
+  content: string
+  category: 'policy' | 'case' | 'guide' | 'tech'
+  coverImage: string
+  publishTime: string
+  readCount: number
+  likeCount: number
+}
+
+/** 答题题目 */
+export interface QuizQuestion {
+  id: number
+  question: string
+  options: string[]
+  correctIndex: number
+  explanation: string
+}
+
+/** 答题记录 */
+export interface QuizRecord {
+  date: string
+  score: number
+  total: number
+}
+
+// ==================== 用户类型定义 ====================
+
+export type UserRole = 'resident' | 'property' | 'admin'
+
+export interface User {
+  id: string
+  name: string
+  phone: string
+  role: UserRole
+  building: string
+  unit: string
+  floor: number
+  avatar: string
+  reportCount: number     // 上报次数
+  creditScore: number     // 消防信用积分
+}
+
+// ==================== 统计数据类型定义 ====================
+
+export interface DashboardStats {
+  totalDoors: number
+  abnormalDoors: number
+  totalAlerts: number
+  pendingAlerts: number
+  todayReports: number
+  safetyScore: number
+  doorStatusDistribution: { normal: number; abnormal: number; offline: number }
+  alertTrend: { date: string; count: number }[]
+  monthlyStats: { month: string; alerts: number; reports: number; resolved: number }[]
+}
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import type { UserRole } from '@/types'
+import { apiLogin, apiRegister } from '@/utils/api'
+
+export const useAuthStore = defineStore('auth', () => {
+  const isLoggedIn = ref(false)
+  const userId = ref(0)
+  const userName = ref('')
+  const userPhone = ref('')
+  const userRole = ref<UserRole>('resident')
+  const token = ref('')
+  const loading = ref(false)
+  const error = ref('')
+
+  const isResident = computed(() => userRole.value === 'resident')
+  const isProperty = computed(() => userRole.value === 'property')
+  const isAdmin = computed(() => userRole.value === 'admin')
+
+  async function login(account: string, password: string): Promise<boolean> {
+    loading.value = true; error.value = ''
+    try {
+      const result = await apiLogin(account, password)
+      userId.value = result.user.id
+      userName.value = result.user.name
+      userPhone.value = result.user.phone
+      userRole.value = result.user.role as UserRole
+      token.value = result.token
+      isLoggedIn.value = true
+
+      localStorage.setItem('auth', JSON.stringify({
+        userId: userId.value, userName: userName.value,
+        userPhone: userPhone.value, userRole: userRole.value, token: token.value,
+      }))
+      return true
+    } catch (e: any) {
+      error.value = e.message || '登录失败'
+      return false
+    } finally { loading.value = false }
+  }
+
+  async function register(data: { phone: string; name: string; password: string; role?: string }): Promise<boolean> {
+    loading.value = true; error.value = ''
+    try {
+      const result = await apiRegister(data)
+      userId.value = result.user.id
+      userName.value = result.user.name
+      userPhone.value = result.user.phone
+      userRole.value = (result.user.role || 'resident') as UserRole
+      token.value = result.token
+      isLoggedIn.value = true
+
+      localStorage.setItem('auth', JSON.stringify({
+        userId: userId.value, userName: userName.value,
+        userPhone: userPhone.value, userRole: userRole.value, token: token.value,
+      }))
+      return true
+    } catch (e: any) {
+      error.value = e.message || '注册失败'
+      return false
+    } finally { loading.value = false }
+  }
+
+  function logout() {
+    isLoggedIn.value = false; userId.value = 0; userName.value = ''
+    userPhone.value = ''; userRole.value = 'resident'; token.value = ''
+    localStorage.removeItem('auth')
+  }
+
+  function restoreSession(): boolean {
+    const saved = localStorage.getItem('auth')
+    if (!saved) return false
+    try {
+      const data = JSON.parse(saved)
+      if (!data.token) return false
+      userId.value = data.userId; userName.value = data.userName
+      userPhone.value = data.userPhone; userRole.value = data.userRole
+      token.value = data.token; isLoggedIn.value = true
+      return true
+    } catch { return false }
+  }
+
+  return {
+    isLoggedIn, userId, userName, userPhone, userRole, token, loading, error,
+    isResident, isProperty, isAdmin,
+    login, register, logout, restoreSession,
+  }
+})
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import type { Alert, AlertStatus, AlertSeverity } from '@/types'
+import { fetchAlerts, resolveAlert as apiResolveAlert } from '@/utils/api'
+
+export const useAlertStore = defineStore('alert', () => {
+  const alerts = ref<Alert[]>([])
+  const loading = ref(false)
+  const statusFilter = ref<AlertStatus | 'all'>('all')
+  const severityFilter = ref<AlertSeverity | 'all'>('all')
+
+  const pendingAlerts = computed(() => alerts.value.filter(a => a.status === 'pending'))
+  const processingAlerts = computed(() => alerts.value.filter(a => a.status === 'processing'))
+  const resolvedAlerts = computed(() => alerts.value.filter(a => a.status === 'resolved'))
+
+  const criticalAlerts = computed(() => alerts.value.filter(a => a.severity === 'critical'))
+
+  const filteredAlerts = computed(() => {
+    let result = alerts.value
+    if (statusFilter.value !== 'all') {
+      result = result.filter(a => a.status === statusFilter.value)
+    }
+    if (severityFilter.value !== 'all') {
+      result = result.filter(a => a.severity === severityFilter.value)
+    }
+    return result.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+  })
+
+  const severityLabel = (s: AlertSeverity): string => {
+    const labels: Record<AlertSeverity, string> = { critical: '严重', warning: '警告', info: '提示' }
+    return labels[s]
+  }
+
+  const severityColor = (s: AlertSeverity): string => {
+    const colors: Record<AlertSeverity, string> = { critical: '#E74C3C', warning: '#F39C12', info: '#3498DB' }
+    return colors[s]
+  }
+
+  const typeLabel = (t: string): string => {
+    const labels: Record<string, string> = {
+      fire: '火情', smoke: '烟雾', door_open: '门未关闭', obstacle: '杂物堆积',
+      ebike: '电动车', cable_well: '电缆井', temperature: '温度异常', battery_low: '电量低', other: '其他',
+    }
+    return labels[t] || t
+  }
+
+  const statusLabel = (s: AlertStatus): string => {
+    const labels: Record<AlertStatus, string> = { pending: '待处理', processing: '处理中', resolved: '已解决' }
+    return labels[s]
+  }
+
+  const loadAlerts = async () => {
+    loading.value = true
+    try {
+      alerts.value = await fetchAlerts()
+    } finally {
+      loading.value = false
+    }
+  }
+
+  const resolveAlert = async (id: string, note: string) => {
+    const success = await apiResolveAlert(id, note)
+    if (success) {
+      const alert = alerts.value.find(a => a.id === id)
+      if (alert) {
+        alert.status = 'resolved'
+        alert.handleNote = note
+        alert.handleTime = new Date().toISOString()
+      }
+    }
+    return success
+  }
+
+  return {
+    alerts, loading, statusFilter, severityFilter,
+    pendingAlerts, processingAlerts, resolvedAlerts, criticalAlerts, filteredAlerts,
+    severityLabel, severityColor, typeLabel, statusLabel,
+    loadAlerts, resolveAlert,
+  }
+})
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import type { DoorDevice, DoorType } from '@/types'
+import { fetchDoors, fetchDoorsByType } from '@/utils/api'
+
+export const useDoorStore = defineStore('door', () => {
+  const doors = ref<DoorDevice[]>([])
+  const loading = ref(false)
+  const selectedType = ref<DoorType | 'all'>('all')
+
+  const fireDoors = computed(() => doors.value.filter(d => d.type === 'fire_door'))
+  const unitDoors = computed(() => doors.value.filter(d => d.type === 'unit_door'))
+  const garageDoors = computed(() => doors.value.filter(d => d.type === 'garage_door'))
+
+  const normalDoors = computed(() => doors.value.filter(d => d.status === 'normal'))
+  const abnormalDoors = computed(() => doors.value.filter(d => d.status === 'abnormal'))
+  const offlineDoors = computed(() => doors.value.filter(d => d.status === 'offline'))
+
+  const filteredDoors = computed(() => {
+    if (selectedType.value === 'all') return doors.value
+    return doors.value.filter(d => d.type === selectedType.value)
+  })
+
+  const doorTypeLabel = (type: DoorType): string => {
+    const labels: Record<DoorType, string> = {
+      fire_door: '防火门',
+      unit_door: '单元门',
+      garage_door: '地库门',
+    }
+    return labels[type]
+  }
+
+  const doorStatusLabel = (status: string): string => {
+    const labels: Record<string, string> = {
+      normal: '正常',
+      abnormal: '异常',
+      offline: '离线',
+    }
+    return labels[status] || status
+  }
+
+  const doorStatusColor = (status: string): string => {
+    const colors: Record<string, string> = {
+      normal: '#27AE60',
+      abnormal: '#E74C3C',
+      offline: '#95A5A6',
+    }
+    return colors[status] || '#95A5A6'
+  }
+
+  const loadDoors = async () => {
+    loading.value = true
+    try {
+      doors.value = await fetchDoors()
+    } finally {
+      loading.value = false
+    }
+  }
+
+  const loadDoorsByType = async (type: DoorType) => {
+    loading.value = true
+    try {
+      doors.value = await fetchDoorsByType(type)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  return {
+    doors, loading, selectedType,
+    fireDoors, unitDoors, garageDoors,
+    normalDoors, abnormalDoors, offlineDoors, filteredDoors,
+    doorTypeLabel, doorStatusLabel, doorStatusColor,
+    loadDoors, loadDoorsByType,
+  }
+})
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import type { User, UserRole, QuizRecord } from '@/types'
+
+export const useUserStore = defineStore('user', () => {
+  const user = ref<User>({
+    id: 'u001',
+    name: '张先生',
+    phone: '138****6789',
+    role: 'resident',
+    building: '1栋',
+    unit: '2单元',
+    floor: 12,
+    avatar: '',
+    reportCount: 5,
+    creditScore: 92,
+  })
+
+  const quizRecords = ref<QuizRecord[]>([
+    { date: '2026-07-10', score: 6, total: 8 },
+    { date: '2026-07-05', score: 5, total: 8 },
+    { date: '2026-06-28', score: 8, total: 8 },
+  ])
+
+  const isResident = computed(() => user.value.role === 'resident')
+  const isProperty = computed(() => user.value.role === 'property')
+  const isAdmin = computed(() => user.value.role === 'admin')
+
+  const switchRole = (role: UserRole) => {
+    user.value.role = role
+    if (role === 'property') {
+      user.value.name = '李主管'
+      user.value.phone = '139****1234'
+    } else if (role === 'admin') {
+      user.value.name = '王管理员'
+      user.value.phone = '136****5678'
+    } else {
+      user.value.name = '张先生'
+      user.value.phone = '138****6789'
+    }
+  }
+
+  const addQuizRecord = (score: number, total: number) => {
+    quizRecords.value.unshift({
+      date: new Date().toISOString().split('T')[0],
+      score,
+      total,
+    })
+    // 保留最近20条
+    if (quizRecords.value.length > 20) {
+      quizRecords.value = quizRecords.value.slice(0, 20)
+    }
+  }
+
+  return {
+    user, quizRecords,
+    isResident, isProperty, isAdmin,
+    switchRole, addQuizRecord,
+  }
+})
+/**
+ * API层 — 统一调用后端接口
+ * 开发模式: Vite代理 /api → localhost:3000
+ * 生产模式: Nginx代理 /api → 后端服务
+ */
+
+const BASE = '/api'
+
+// 通用请求
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const token = localStorage.getItem('auth')
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...((options.headers as Record<string, string>) || {}) }
+  if (token) {
+    try { headers['Authorization'] = `Bearer ${JSON.parse(token).token}` } catch {}
+  }
+
+  const res = await fetch(BASE + url, { ...options, headers })
+  const data = await res.json()
+
+  if (!res.ok) {
+    throw new Error(data.error || `请求失败 (${res.status})`)
+  }
+  return data as T
+}
+
+// ==================== 认证 ====================
+export async function apiLogin(account: string, password: string) {
+  return request<{ token: string; user: any }>('/auth/login', {
+    method: 'POST', body: JSON.stringify({ account, password }),
+  })
+}
+
+export async function apiRegister(data: { phone: string; name: string; password: string; role?: string; building?: string; unit?: string; floor?: number }) {
+  return request<{ token: string; user: any }>('/auth/register', {
+    method: 'POST', body: JSON.stringify(data),
+  })
+}
+
+export async function apiGetMe() {
+  return request<any>('/auth/me')
+}
+
+// ==================== 告警 ====================
+export async function fetchAlerts(filter?: { status?: string; severity?: string }) {
+  const params = new URLSearchParams()
+  if (filter?.status) params.set('status', filter.status)
+  if (filter?.severity) params.set('severity', filter.severity)
+  return request<any[]>('/alerts?' + params.toString())
+}
+
+export async function fetchAlertById(id: string) {
+  const alerts = await fetchAlerts()
+  return alerts.find((a: any) => a.id === id || a.id.toString() === id)
+}
+
+export async function resolveAlert(id: string, note: string) {
+  return request<any>(`/alerts/${id}/resolve`, { method: 'PUT', body: JSON.stringify({ note }) })
+}
+
+// ==================== 三门设备 ====================
+export async function fetchDoors(type?: string) {
+  const params = type ? '?type=' + type : ''
+  return request<any[]>('/doors' + params)
+}
+
+export async function fetchDoorsByType(type: string) {
+  return fetchDoors(type)
+}
+
+export async function fetchDoorById(id: string) {
+  return request<any>(`/doors/${id}`)
+}
+
+// ==================== 隐患上报 ====================
+export async function fetchReports() {
+  return request<any[]>('/reports')
+}
+
+export async function submitReport(data: { type: string; description: string; location: string }) {
+  return request<any>('/reports', { method: 'POST', body: JSON.stringify(data) })
+}
+
+export async function likeReport(reportId: string) {
+  return request<{ likes: number; liked: boolean }>(`/reports/${reportId}/like`, { method: 'POST' })
+}
+
+export async function commentOnReport(reportId: string, content: string) {
+  return request<any>(`/reports/${reportId}/comments`, { method: 'POST', body: JSON.stringify({ content }) })
+}
+
+export async function flagComment(reportId: string, commentId: string) {
+  return request<any>(`/reports/${reportId}/comments/${commentId}/flag`, { method: 'POST' })
+}
+
+// ==================== 统一设备管理 ====================
+export async function fetchDevices(params?: Record<string,string>) {
+  const qs = params ? '?' + new URLSearchParams(params).toString() : ''
+  return request<any[]>('/devices' + qs)
+}
+
+export async function fetchDeviceById(id: number) {
+  return request<any>(`/devices/${id}`)
+}
+
+export async function addDevice(data: any) {
+  return request<any>('/devices', { method: 'POST', body: JSON.stringify(data) })
+}
+
+export async function testDeviceConnection(id: number) {
+  return request<any>(`/devices/${id}/test`, { method: 'POST' })
+}
+
+export async function detectFromDevice(id: number) {
+  return request<any>('/alerts/detect', { method: 'POST', body: JSON.stringify({ device_id: id }) })
+}
+
+// 统一告警接口
+export async function createAlert(data: {
+  device_id?: number; alert_type: string; severity?: string; description?: string
+  location_desc?: string; building_id?: number; floor?: number; confidence?: number
+  screenshot_url?: string; source_type?: string
+}) {
+  return request<any>('/alerts/create', { method: 'POST', body: JSON.stringify(data) })
+}
+
+export async function updateAlertStatus(id: number, data: {
+  status: string; assigned_to?: number; handle_note?: string; fix_images?: string[]; review_note?: string
+}) {
+  return request<any>(`/alerts/${id}/status`, { method: 'PUT', body: JSON.stringify(data) })
+}
+
+export async function fetchAIInfo() {
+  return request<any>('/ai/info')
+}
+
+// 兼容旧API
+export async function fetchCameras() { return fetchDevices({ type: 'camera' }) }
+export async function addCamera(data: any) { return addDevice({ ...data, device_type: 'camera' }) }
+export async function checkCameraHealth(id: string) { return testDeviceConnection(parseInt(id)) }
+
+// ==================== 值班表 ====================
+export async function fetchDuty(date: string) {
+  return request<any[]>(`/duty/${date}`)
+}
+
+export async function addDuty(data: { staffId: number; shift: string; task: string; date: string }) {
+  return request<any>('/duty', { method: 'POST', body: JSON.stringify(data) })
+}
+
+// ==================== 图片上传 ====================
+export async function uploadImage(file: File): Promise<string> {
+  const token = localStorage.getItem('auth')
+  const headers: Record<string, string> = {}
+  if (token) {
+    try { headers['Authorization'] = `Bearer ${JSON.parse(token).token}` } catch {}
+  }
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const res = await fetch(BASE + '/upload', { method: 'POST', headers, body: formData })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '上传失败')
+  return data.url
+}
+
+// ==================== 仪表盘（后端暂未实现，使用mock） ====================
+import { mockDashboardStats, mockKnowledge, mockQuizQuestions, mockDoors, mockHallways } from './mock'
+import type { DashboardStats, KnowledgeArticle, QuizQuestion, DoorDevice, HallwayMonitor } from '@/types'
+
+export async function fetchDashboardStats(): Promise<DashboardStats> {
+  return JSON.parse(JSON.stringify(mockDashboardStats))
+}
+
+// ==================== 消防知识（后端暂未实现） ====================
+export async function fetchKnowledgeList(): Promise<KnowledgeArticle[]> {
+  return JSON.parse(JSON.stringify(mockKnowledge))
+}
+
+export async function fetchKnowledgeById(id: string): Promise<KnowledgeArticle | undefined> {
+  return mockKnowledge.find(k => k.id === id)
+}
+
+export async function fetchFireNews(): Promise<KnowledgeArticle[]> {
+  const { mockFireNews } = await import('./mock')
+  return JSON.parse(JSON.stringify(mockFireNews))
+}
+
+export async function fetchQuizQuestions(): Promise<QuizQuestion[]> {
+  return JSON.parse(JSON.stringify(mockQuizQuestions))
+}
+
+// ==================== 楼道监测 ====================
+export async function fetchHallways(): Promise<HallwayMonitor[]> {
+  return JSON.parse(JSON.stringify(mockHallways))
+}
+
+// ==================== 模拟AI检测（演示用） ====================
+export interface AIDetectionResult {
+  hasFire: boolean; hasSmoke: boolean; hasEbike: boolean; hasObstacle: boolean
+  confidence: number; description: string
+}
+
+export async function simulateAIDetection(_imageBase64: string): Promise<AIDetectionResult> {
+  const results: AIDetectionResult[] = [
+    { hasFire: false, hasSmoke: false, hasEbike: false, hasObstacle: true, confidence: 0.92, description: '检测到楼道杂物堆积，请及时清理' },
+    { hasFire: false, hasSmoke: false, hasEbike: true, hasObstacle: false, confidence: 0.88, description: '检测到电动车进入楼道，存在严重安全隐患' },
+    { hasFire: false, hasSmoke: true, hasEbike: false, hasObstacle: false, confidence: 0.75, description: '检测到异常烟雾，建议立即排查' },
+  ]
+  return results[Math.floor(Math.random() * results.length)]
+}
+/* ==================== CSS Reset & Variables ==================== */
+:root {
+  --primary: #E74C3C;
+  --primary-light: #FCECEA;
+  --primary-dark: #C0392B;
+  --secondary: #3498DB;
+  --secondary-light: #EBF5FB;
+  --success: #27AE60;
+  --success-light: #E8F8F0;
+  --warning: #F39C12;
+  --warning-light: #FEF5E7;
+  --info: #3498DB;
+  --info-light: #EBF5FB;
+
+  --bg: #F5F6FA;
+  --bg-white: #FFFFFF;
+  --text-primary: #2C3E50;
+  --text-secondary: #7F8C8D;
+  --text-hint: #BDC3C7;
+  --border: #EBEDF0;
+  --divider: #F0F0F0;
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.06);
+  --shadow: 0 2px 8px rgba(0,0,0,0.08);
+  --shadow-lg: 0 4px 16px rgba(0,0,0,0.12);
+
+  --font-xs: 11px;
+  --font-sm: 12px;
+  --font-md: 14px;
+  --font-lg: 16px;
+  --font-xl: 18px;
+  --font-xxl: 22px;
+  --font-title: 28px;
+
+  --tab-height: 56px;
+  --header-height: 48px;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+a { text-decoration: none; color: inherit; }
+img { max-width: 100%; display: block; }
+input, textarea, button { outline: none; border: none; font-family: inherit; }
+
+/* ==================== Utility Classes ==================== */
+.flex { display: flex; }
+.flex-col { flex-direction: column; }
+.flex-center { display: flex; align-items: center; justify-content: center; }
+.flex-between { display: flex; align-items: center; justify-content: space-between; }
+.flex-1 { flex: 1; }
+.gap-4 { gap: 4px; }
+.gap-8 { gap: 8px; }
+.gap-12 { gap: 12px; }
+.gap-16 { gap: 16px; }
+
+.text-center { text-align: center; }
+.text-right { text-align: right; }
+.text-hint { color: var(--text-hint); }
+.text-secondary { color: var(--text-secondary); }
+.text-primary { color: var(--primary); }
+.text-success { color: var(--success); }
+.text-warning { color: var(--warning); }
+
+.font-sm { font-size: var(--font-sm); }
+.font-md { font-size: var(--font-md); }
+.font-lg { font-size: var(--font-lg); }
+.font-xl { font-size: var(--font-xl); }
+.font-bold { font-weight: 600; }
+
+.mt-4 { margin-top: 4px; }
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
+.mt-16 { margin-top: 16px; }
+.mb-8 { margin-bottom: 8px; }
+.mb-16 { margin-bottom: 16px; }
+.p-12 { padding: 12px; }
+.p-16 { padding: 16px; }
+.px-16 { padding-left: 16px; padding-right: 16px; }
+.py-8 { padding-top: 8px; padding-bottom: 8px; }
+.py-12 { padding-top: 12px; padding-bottom: 12px; }
+
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ellipsis-2 { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* ==================== Page Container ==================== */
+.page-container {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.page-header {
+  height: var(--header-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  background: var(--bg-white);
+  position: relative;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-header .back-btn {
+  position: absolute;
+  left: 12px;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  color: var(--text-primary);
+  cursor: pointer;
+  border-radius: 50%;
+  transition: background 0.2s;
+}
+
+.page-header .back-btn:active { background: var(--bg); }
+
+.page-header .title {
+  font-size: var(--font-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.page-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: var(--tab-height);
+}
+
+.page-body.no-tab {
+  padding-bottom: 16px;
+}
+
+/* ==================== Card Component ==================== */
+.card {
+  background: var(--bg-white);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 0 12px 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.card-title {
+  font-size: var(--font-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
+
+/* ==================== Status Badge ==================== */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: var(--font-xs);
+  font-weight: 500;
+  gap: 4px;
+}
+
+.badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.badge-success { background: var(--success-light); color: var(--success); }
+.badge-success .badge-dot { background: var(--success); }
+.badge-danger { background: var(--primary-light); color: var(--primary); }
+.badge-danger .badge-dot { background: var(--primary); }
+.badge-warning { background: var(--warning-light); color: var(--warning); }
+.badge-warning .badge-dot { background: var(--warning); }
+.badge-info { background: var(--info-light); color: var(--info); }
+.badge-info .badge-dot { background: var(--info); }
+.badge-gray { background: #F0F0F0; color: #95A5A6; }
+.badge-gray .badge-dot { background: #95A5A6; }
+
+/* ==================== Status Dot ==================== */
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.status-dot.normal { background: var(--success); }
+.status-dot.abnormal { background: var(--primary); animation: blink 1.5s ease-in-out infinite; }
+.status-dot.offline { background: #95A5A6; }
+.status-dot.sealed { background: var(--success); }
+.status-dot.damaged { background: var(--warning); }
+.status-dot.open { background: var(--primary); }
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* ==================== Button Styles ==================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 20px;
+  border-radius: var(--radius);
+  font-size: var(--font-md);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: none;
+  gap: 6px;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: #fff;
+}
+.btn-primary:active { background: var(--primary-dark); }
+
+.btn-outline {
+  background: var(--bg-white);
+  color: var(--primary);
+  border: 1px solid var(--primary);
+}
+.btn-outline:active { background: var(--primary-light); }
+
+.btn-block { display: flex; width: 100%; }
+
+.btn-sm { padding: 6px 12px; font-size: var(--font-sm); border-radius: var(--radius-sm); }
+
+.btn-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* ==================== Scrollbar ==================== */
+.page-body::-webkit-scrollbar { width: 0; }
+
+/* ==================== Toast/Message ==================== */
+.toast {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0,0,0,0.75);
+  color: #fff;
+  padding: 12px 24px;
+  border-radius: 8px;
+  font-size: var(--font-md);
+  z-index: 9999;
+  pointer-events: none;
+  animation: toastIn 0.3s ease;
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.8); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+/* ==================== Empty State ==================== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  color: var(--text-hint);
+}
+
+.empty-state .icon {
+  font-size: 48px;
+  margin-bottom: 12px;
+  opacity: 0.5;
+}
+
+.empty-state .text {
+  font-size: var(--font-md);
+}
+
+/* ==================== Divider ==================== */
+.divider {
+  height: 1px;
+  background: var(--divider);
+  margin: 12px 0;
+}
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const mode = ref<'login' | 'register'>('login')
+const account = ref('property')
+const password = ref('123456')
+const phone = ref('')
+const name = ref('')
+const regPassword = ref('')
+const errorMsg = ref('')
+const loading = ref(false)
+
+const quickAccounts = [
+  { key: 'resident', label: '👤 居民', desc: '张先生', hint: 'resident / 123456' },
+  { key: 'property', label: '🏢 物业', desc: '李主管', hint: 'property / 123456' },
+  { key: 'admin', label: '🛡️ 管理', desc: '王管理员', hint: 'admin / 123456' },
+]
+
+function quickLogin(key: string) { account.value = key; password.value = '123456'; mode.value = 'login' }
+
+async function handleLogin() {
+  errorMsg.value = ''
+  if (!account.value || !password.value) { errorMsg.value = '请输入账号和密码'; return }
+  loading.value = true
+  const ok = await authStore.login(account.value, password.value)
+  loading.value = false
+  if (!ok) { errorMsg.value = authStore.error || '登录失败'; return }
+
+  if (authStore.userRole === 'property') router.push('/property/home')
+  else if (authStore.userRole === 'admin') router.push('/gov/overview')
+  else router.push('/home')
+}
+
+async function handleRegister() {
+  errorMsg.value = ''
+  if (!phone.value || !name.value || !regPassword.value) { errorMsg.value = '请填写所有字段'; return }
+  if (phone.value.length < 11) { errorMsg.value = '请输入正确的手机号'; return }
+  if (regPassword.value.length < 6) { errorMsg.value = '密码至少6位'; return }
+  loading.value = true
+  const ok = await authStore.register({ phone: phone.value, name: name.value, password: regPassword.value, role: 'resident' })
+  loading.value = false
+  if (!ok) { errorMsg.value = authStore.error || '注册失败'; return }
+  router.push('/home')
+}
+</script>
+
+<template>
+  <div class="login-bg">
+    <div class="login-card">
+      <div class="login-header">
+        <div class="login-icon">🏢</div>
+        <h1>高层住宅智慧消防监测系统</h1>
+        <p>Smart Fire Safety Monitoring System</p>
+      </div>
+
+      <!-- 登录/注册切换 -->
+      <div class="mode-tabs">
+        <div class="mode-tab" :class="{active:mode==='login'}" @click="mode='login'">🔑 登录</div>
+        <div class="mode-tab" :class="{active:mode==='register'}" @click="mode='register'">📝 注册</div>
+      </div>
+
+      <!-- 登录模式 -->
+      <template v-if="mode==='login'">
+        <div class="quick-login">
+          <div v-for="acc in quickAccounts" :key="acc.key" class="quick-card" :class="{active:account===acc.key}" @click="quickLogin(acc.key)">
+            <div class="quick-label">{{ acc.label }}</div>
+            <div class="quick-desc">{{ acc.hint }}</div>
+          </div>
+        </div>
+
+        <div class="login-form">
+          <div class="form-group">
+            <label>账号（手机号或演示账号）</label>
+            <input v-model="account" type="text" placeholder="property / resident / admin" @keyup.enter="handleLogin" />
+          </div>
+          <div class="form-group">
+            <label>密码</label>
+            <input v-model="password" type="password" placeholder="演示密码：123456" @keyup.enter="handleLogin" />
+          </div>
+          <div v-if="errorMsg" class="error-msg">❌ {{ errorMsg }}</div>
+          <button class="login-btn" :class="{loading}" @click="handleLogin" :disabled="loading">
+            {{ loading ? '登录中...' : '登录系统' }}
+          </button>
+        </div>
+      </template>
+
+      <!-- 注册模式 -->
+      <template v-if="mode==='register'">
+        <div class="login-form">
+          <div class="form-group"><label>手机号</label><input v-model="phone" type="tel" placeholder="输入手机号" maxlength="11" /></div>
+          <div class="form-group"><label>姓名</label><input v-model="name" type="text" placeholder="输入真实姓名" /></div>
+          <div class="form-group"><label>密码（至少6位）</label><input v-model="regPassword" type="password" placeholder="设置登录密码" /></div>
+          <div v-if="errorMsg" class="error-msg">❌ {{ errorMsg }}</div>
+          <button class="login-btn" :class="{loading}" @click="handleRegister" :disabled="loading">
+            {{ loading ? '注册中...' : '注册并登录' }}
+          </button>
+          <p class="text-hint font-sm text-center mt-8">注册后自动以居民身份登录</p>
+        </div>
+      </template>
+
+      <div class="login-footer"><p>三端统一认证 · 数据加密传输 · 隐私安全有保障</p></div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.login-bg { min-height: 100vh; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.login-card { width: 100%; max-width: 400px; background: #fff; border-radius: 16px; padding: 28px 24px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+.login-header { text-align: center; margin-bottom: 16px; }
+.login-icon { font-size: 48px; margin-bottom: 8px; }
+.login-header h1 { font-size: 18px; font-weight: 700; color: #1a1a2e; margin: 0; }
+.login-header p { font-size: 11px; color: #999; margin: 4px 0 0; }
+
+.mode-tabs { display: flex; margin-bottom: 14px; background: #f5f5f5; border-radius: 10px; overflow: hidden; }
+.mode-tab { flex: 1; text-align: center; padding: 10px; font-size: 14px; cursor: pointer; transition: all 0.2s; font-weight: 500; color: #999; }
+.mode-tab.active { background: var(--primary); color: #fff; }
+
+.quick-login { display: flex; gap: 6px; margin-bottom: 14px; }
+.quick-card { flex: 1; padding: 8px 4px; border-radius: 8px; text-align: center; cursor: pointer; border: 2px solid #eee; transition: all 0.2s; background: #fafafa; }
+.quick-card.active { border-color: var(--primary); background: var(--primary-light); }
+.quick-label { font-size: 12px; font-weight: 600; }
+.quick-desc { font-size: 9px; color: #999; margin-top: 2px; }
+
+.login-form { display: flex; flex-direction: column; gap: 10px; }
+.form-group { display: flex; flex-direction: column; gap: 3px; }
+.form-group label { font-size: 12px; color: var(--text-secondary); font-weight: 500; }
+.form-group input { padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; background: #fafafa; }
+.form-group input:focus { border-color: var(--primary); background: #fff; outline: none; }
+
+.error-msg { padding: 8px 12px; background: #fff5f5; color: var(--primary); border-radius: 8px; font-size: 13px; }
+
+.login-btn { padding: 12px; background: var(--primary); color: #fff; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; transition: all 0.2s; }
+.login-btn:hover { background: #c0392b; }
+.login-btn:active { transform: scale(0.98); }
+.login-btn.loading { opacity: 0.6; pointer-events: none; }
+.login-btn:disabled { opacity: 0.5; }
+
+.login-footer { text-align: center; margin-top: 14px; padding-top: 10px; border-top: 1px solid #eee; }
+.login-footer p { font-size: 10px; color: #bbb; margin: 0; }
+</style>
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { useDoorStore } from '@/stores/door'
+import { useAlertStore } from '@/stores/alerts'
+import { fetchDashboardStats } from '@/utils/api'
+import type { DashboardStats } from '@/types'
+
+const router = useRouter()
+const doorStore = useDoorStore()
+const alertStore = useAlertStore()
+const stats = ref<DashboardStats | null>(null)
+const loading = ref(true)
+
+const safetyScoreColor = computed(() => {
+  if (!stats.value) return '#95A5A6'
+  const s = stats.value.safetyScore
+  if (s >= 90) return '#27AE60'
+  if (s >= 70) return '#F39C12'
+  return '#E74C3C'
+})
+
+const safetyLevel = computed(() => {
+  if (!stats.value) return '--'
+  const s = stats.value.safetyScore
+  if (s >= 90) return '优秀'
+  if (s >= 80) return '良好'
+  if (s >= 70) return '一般'
+  return '需改善'
+})
+
+onMounted(async () => {
+  loading.value = true
+  try {
+    stats.value = await fetchDashboardStats()
+    await doorStore.loadDoors()
+    await alertStore.loadAlerts()
+  } finally {
+    loading.value = false
+  }
+})
+
+function goDoorMonitor() { router.push('/door-monitor') }
+function goAlertCenter() { router.push('/alert-center') }
+function goHallway() { router.push('/hallway-safety') }
+function goReport() { router.push('/report') }
+function goAlertDetail(id: string) { router.push(`/alert/${id}`) }
+</script>
+
+<template>
+  <div class="page-container">
+    <!-- 顶部 -->
+    <div class="home-header">
+      <div class="header-left">
+        <h1 class="app-name">🏢 高层住宅智慧消防</h1>
+        <p class="app-subtitle">三门户全监测 · 隐患实时告警 · 三方协同治理</p>
+      </div>
+      <div class="header-right">
+        <div class="safety-ring" :style="{ borderColor: safetyScoreColor }">
+          <span class="score-num" :style="{ color: safetyScoreColor }">{{ stats?.safetyScore ?? '--' }}</span>
+          <span class="score-label">安全指数</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="page-body" v-if="!loading">
+      <!-- 快速入口 -->
+      <div class="quick-actions">
+        <div class="action-item" @click="goDoorMonitor">
+          <span class="action-icon">🚪</span>
+          <span class="action-label">三门监测</span>
+        </div>
+        <div class="action-item" @click="goHallway">
+          <span class="action-icon">🏢</span>
+          <span class="action-label">楼道安全</span>
+        </div>
+        <div class="action-item" @click="goAlertCenter">
+          <span class="action-icon">🔔</span>
+          <span class="action-label">告警中心</span>
+          <span v-if="stats?.pendingAlerts" class="action-badge">{{ stats.pendingAlerts }}</span>
+        </div>
+        <div class="action-item" @click="goReport">
+          <span class="action-icon">📸</span>
+          <span class="action-label">隐患上报</span>
+        </div>
+      </div>
+
+      <!-- 统计卡片 -->
+      <div class="stats-row">
+        <div class="stat-card stat-danger" @click="goDoorMonitor">
+          <span class="stat-num">{{ stats?.abnormalDoors ?? 0 }}</span>
+          <span class="stat-label">异常门禁</span>
+        </div>
+        <div class="stat-card stat-warning" @click="goAlertCenter">
+          <span class="stat-num">{{ stats?.pendingAlerts ?? 0 }}</span>
+          <span class="stat-label">待处理告警</span>
+        </div>
+        <div class="stat-card stat-info">
+          <span class="stat-num">{{ stats?.todayReports ?? 0 }}</span>
+          <span class="stat-label">今日上报</span>
+        </div>
+        <div class="stat-card stat-success">
+          <span class="stat-num">{{ safetyLevel }}</span>
+          <span class="stat-label">安全等级</span>
+        </div>
+      </div>
+
+      <!-- 三门状态概览 -->
+      <div class="card">
+        <div class="card-header flex-between">
+          <span class="card-title">三门状态概览</span>
+          <span class="card-more" @click="goDoorMonitor">查看全部 ›</span>
+        </div>
+        <div class="door-overview">
+          <div class="door-row">
+            <div class="door-info">
+              <span class="door-icon">🚪</span>
+              <span class="door-name">防火门</span>
+              <span class="badge" :class="doorStore.fireDoors.some(d => d.status !== 'normal') ? 'badge-danger' : 'badge-success'">
+                {{ doorStore.fireDoors.filter(d => d.status === 'normal').length }}/{{ doorStore.fireDoors.length }} 正常
+              </span>
+            </div>
+            <span class="door-arrow">›</span>
+          </div>
+          <div class="divider"></div>
+          <div class="door-row">
+            <div class="door-info">
+              <span class="door-icon">🏠</span>
+              <span class="door-name">单元门</span>
+              <span class="badge" :class="doorStore.unitDoors.some(d => d.status !== 'normal') ? 'badge-danger' : 'badge-success'">
+                {{ doorStore.unitDoors.filter(d => d.status === 'normal').length }}/{{ doorStore.unitDoors.length }} 正常
+              </span>
+            </div>
+            <span class="door-arrow">›</span>
+          </div>
+          <div class="divider"></div>
+          <div class="door-row">
+            <div class="door-info">
+              <span class="door-icon">🚗</span>
+              <span class="door-name">地库门</span>
+              <span class="badge" :class="doorStore.garageDoors.some(d => d.status !== 'normal') ? 'badge-danger' : 'badge-success'">
+                {{ doorStore.garageDoors.filter(d => d.status === 'normal').length }}/{{ doorStore.garageDoors.length }} 正常
+              </span>
+            </div>
+            <span class="door-arrow">›</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 最近告警 -->
+      <div class="card">
+        <div class="card-header flex-between">
+          <span class="card-title">最新告警</span>
+          <span class="card-more" @click="goAlertCenter">全部告警 ›</span>
+        </div>
+        <div v-if="alertStore.alerts.length === 0" class="empty-state">
+          <span class="icon">✅</span>
+          <span class="text">暂无告警，系统运行良好</span>
+        </div>
+        <div v-else class="alert-mini-list">
+          <div
+            v-for="alert in alertStore.alerts.slice(0, 3)"
+            :key="alert.id"
+            class="alert-mini-item"
+            @click="goAlertDetail(alert.id)"
+          >
+            <span class="status-dot" :class="alert.severity === 'critical' ? 'abnormal' : alert.severity === 'warning' ? 'open' : 'normal'"></span>
+            <div class="alert-mini-content">
+              <div class="alert-mini-title">{{ alert.title }}</div>
+              <div class="alert-mini-sub">{{ alert.location }} · {{ alert.time.slice(5, 16) }}</div>
+            </div>
+            <span class="badge" :class="alert.status === 'pending' ? 'badge-danger' : alert.status === 'processing' ? 'badge-warning' : 'badge-gray'">
+              {{ alertStore.statusLabel(alert.status) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 消防安全小贴士 -->
+      <div class="card safety-tip">
+        <div class="tip-header">
+          <span>💡</span>
+          <span class="card-title" style="margin-bottom:0">消防安全小贴士</span>
+        </div>
+        <p class="tip-text">
+          防火门是高层住宅的<b>"生命之门"</b>，必须保持常闭状态。一扇敞开的防火门，可能在火灾中让整栋楼变成"烟囱"。
+        </p>
+        <div class="tip-actions">
+          <span class="btn btn-sm btn-outline" @click="router.push('/knowledge')">学习更多 ›</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 加载状态 -->
+    <div v-else class="loading-container">
+      <div class="loading-spinner"></div>
+      <p>正在加载监测数据...</p>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.home-header {
+  background: linear-gradient(135deg, #E74C3C 0%, #C0392B 100%);
+  padding: 16px 20px 20px;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.app-name { font-size: 22px; font-weight: 700; margin: 0; }
+.app-subtitle { font-size: 12px; opacity: 0.85; margin-top: 2px; }
+
+.safety-ring {
+  width: 62px; height: 62px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255,255,255,0.15);
+}
+.score-num { font-size: 20px; font-weight: 700; color: #fff; line-height: 1; }
+.score-label { font-size: 9px; color: rgba(255,255,255,0.8); }
+
+/* 快速入口 */
+.quick-actions {
+  display: flex;
+  justify-content: space-around;
+  padding: 14px 8px;
+  background: var(--bg-white);
+  margin: 0 12px 10px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  margin-top: -8px;
+  position: relative;
+  z-index: 1;
+}
+.action-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  position: relative;
+  padding: 4px 10px;
+}
+.action-icon { font-size: 28px; transition: transform 0.2s; }
+.action-item:active .action-icon { transform: scale(0.9); }
+.action-label { font-size: 11px; color: var(--text-secondary); }
+.action-badge {
+  position: absolute;
+  top: -2px;
+  right: 2px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 10px;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+}
+
+/* 统计卡片 */
+.stats-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+.stat-card {
+  background: var(--bg-white);
+  border-radius: var(--radius);
+  padding: 10px 6px;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+.stat-card:active { transform: scale(0.95); }
+.stat-num { font-size: 20px; font-weight: 700; display: block; line-height: 1.2; }
+.stat-label { font-size: 10px; color: var(--text-secondary); margin-top: 2px; display: block; }
+.stat-danger .stat-num { color: var(--primary); }
+.stat-warning .stat-num { color: var(--warning); }
+.stat-info .stat-num { color: var(--secondary); }
+.stat-success .stat-num { color: var(--success); }
+
+/* 卡片 */
+.card-header { margin-bottom: 10px; }
+.card-more { font-size: 12px; color: var(--secondary); cursor: pointer; }
+
+/* 门概览 */
+.door-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.door-info { display: flex; align-items: center; gap: 10px; }
+.door-icon { font-size: 22px; }
+.door-name { font-size: var(--font-md); font-weight: 500; }
+.door-arrow { font-size: 18px; color: var(--text-hint); }
+
+/* 最新告警 */
+.alert-mini-list { display: flex; flex-direction: column; gap: 8px; }
+.alert-mini-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.alert-mini-item:active { background: var(--border); }
+.alert-mini-content { flex: 1; min-width: 0; }
+.alert-mini-title { font-size: var(--font-md); font-weight: 500; }
+.alert-mini-sub { font-size: var(--font-xs); color: var(--text-hint); margin-top: 2px; }
+
+/* 安全小贴士 */
+.safety-tip { background: linear-gradient(135deg, #FFF9E6 0%, #FFF3CD 100%); border-left: 4px solid var(--warning); }
+.tip-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tip-text { font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.6; }
+.tip-actions { margin-top: 8px; }
+
+/* 加载 */
+.loading-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+.loading-spinner {
+  width: 36px; height: 36px;
+  border: 3px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+import express from 'express'
+import cors from 'cors'
+import helmet from 'helmet'
+import morgan from 'morgan'
+import { WebSocketServer, WebSocket } from 'ws'
+import http from 'http'
+import path from 'path'
+import fs from 'fs'
+import multer from 'multer'
+import { initDatabase } from './database'
+import authRoutes from './routes/auth'
+import apiRoutes, { setBroadcast as setApiBroadcast } from './routes/api'
+import { requireAuth } from './middleware/auth'
+import { setBroadcast as setAiBroadcast } from './services/aiRecognitionService'
+
+const PORT = parseInt(process.env.PORT || '3000')
+const app = express()
+const server = http.createServer(app)
+
+// 上传目录
+const uploadsDir = path.join(__dirname, '..', 'uploads')
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true })
+
+// ====== 中间件 ======
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }))
+app.use(cors({ origin: process.env.CORS_ORIGIN || '*', credentials: true }))
+app.use(express.json({ limit: '10mb' }))
+app.use(morgan('short'))
+app.use('/uploads', express.static(uploadsDir))
+
+// 图片上传配置
+const storage = multer.diskStorage({
+  destination: uploadsDir,
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname) || '.jpg'
+    cb(null, `upload_${Date.now()}_${Math.random().toString(36).slice(2,8)}${ext}`)
+  },
+})
+const upload = multer({ storage, limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: (_req, file, cb) => {
+  if (file.mimetype.startsWith('image/')) cb(null, true)
+  else cb(new Error('仅支持图片文件'))
+}})
+
+// ====== 图片上传接口 ======
+app.post('/api/upload', requireAuth, upload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: '请选择图片文件' })
+  const url = `/uploads/${req.file.filename}`
+  res.json({ url, filename: req.file.filename, size: req.file.size })
+})
+
+// ====== 路由 ======
+app.use('/api/auth', authRoutes)
+app.use('/api', apiRoutes)
+
+// ====== WebSocket：实时推送告警和设备状态 ======
+const wss = new WebSocketServer({ server, path: '/ws' })
+const clients = new Set<WebSocket>()
+
+wss.on('connection', (ws: WebSocket, req) => {
+  clients.add(ws)
+  console.log(`[WS] 客户端连接 (在线: ${clients.size})`)
+
+  ws.on('close', () => { clients.delete(ws); console.log(`[WS] 客户端断开 (在线: ${clients.size})`) })
+  ws.on('error', () => { clients.delete(ws) })
+
+  // 发送初始连接确认
+  ws.send(JSON.stringify({ type: 'connected', message: '已连接到高层住宅智慧消防监测系统', timestamp: new Date().toISOString() }))
+})
+
+// 广播消息给所有客户端
+export function broadcast(type: string, data: any) {
+  const msg = JSON.stringify({ type, data, timestamp: new Date().toISOString() })
+  clients.forEach(client => { if (client.readyState === WebSocket.OPEN) client.send(msg) })
+}
+
+// 注入broadcast到需要的模块
+setApiBroadcast(broadcast)
+setAiBroadcast(broadcast)
+
+// 模拟实时告警推送（每30秒随机推送一次）
+setInterval(() => {
+  if (clients.size > 0 && Math.random() > 0.5) {
+    const alertTypes = ['door_open', 'smoke', 'ebike', 'temperature']
+    const type = alertTypes[Math.floor(Math.random() * alertTypes.length)]
+    broadcast('alert', {
+      type,
+      severity: type === 'smoke' ? 'critical' : 'warning',
+      message: `实时告警：${type === 'door_open' ? '防火门未关闭' : type === 'smoke' ? '烟雾浓度异常' : type === 'ebike' ? '电动车进入楼道' : '温度偏高'}`,
+      location: `${Math.floor(Math.random() * 6) + 1}栋${Math.floor(Math.random() * 28) + 1}F`,
+    })
+  }
+}, 30000)
+
+// ====== 启动 ======
+initDatabase()
+
+server.listen(PORT, () => {
+  console.log(`\n🏢 高层住宅智慧消防监测系统 - 后端服务`)
+  console.log(`   HTTP API:  http://localhost:${PORT}/api`)
+  console.log(`   WebSocket: ws://localhost:${PORT}/ws`)
+  console.log(`   健康检查:  http://localhost:${PORT}/api/health\n`)
+})
+
+export { app, server }
+import Database from 'better-sqlite3'
+import path from 'path'
+import fs from 'fs'
+
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'fire_safety.db')
+const dataDir = path.dirname(DB_PATH)
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
+
+const db = new Database(DB_PATH)
+db.pragma('journal_mode = WAL')
+db.pragma('foreign_keys = ON')
+
+export function initDatabase() {
+  db.exec(`
+
+    -- ====== 小区/楼栋 ======
+    CREATE TABLE IF NOT EXISTS communities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name VARCHAR(100) NOT NULL,
+      address VARCHAR(200),
+      total_buildings INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS buildings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      community_id INTEGER NOT NULL,
+      name VARCHAR(50) NOT NULL,
+      total_floors INTEGER NOT NULL DEFAULT 28,
+      units_per_floor INTEGER NOT NULL DEFAULT 4,
+      building_type TEXT CHECK(building_type IN ('tower','slab','mixed')) DEFAULT 'tower',
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (community_id) REFERENCES communities(id)
+    );
+
+    -- ====== 用户表 ======
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phone VARCHAR(20) UNIQUE NOT NULL,
+      name VARCHAR(50) NOT NULL,
+      display_name VARCHAR(10) NOT NULL,
+      role TEXT CHECK(role IN ('resident','property','admin')) NOT NULL DEFAULT 'resident',
+      community_id INTEGER,
+      building_id INTEGER,
+      unit VARCHAR(20),
+      floor INTEGER,
+      password_hash VARCHAR(255) NOT NULL,
+      credit_score INTEGER DEFAULT 100,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      is_deleted INTEGER DEFAULT 0,
+      FOREIGN KEY (community_id) REFERENCES communities(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+
+    -- ====== 统一设备表（摄像头/传感器/门磁） ======
+    CREATE TABLE IF NOT EXISTS devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_sn VARCHAR(64) UNIQUE NOT NULL,
+      device_name VARCHAR(100) NOT NULL,
+      device_type TEXT CHECK(device_type IN ('camera','sensor','door_magnet','smoke_detector','temperature_sensor')) NOT NULL,
+      vendor VARCHAR(50),
+      model VARCHAR(50),
+      community_id INTEGER,
+      building_id INTEGER,
+      location_desc VARCHAR(200),
+      door_type TEXT CHECK(door_type IN ('unit_door','garage_door','fire_door','hallway','elevator','other')),
+      floor INTEGER,
+      -- 视频源（camera专用）
+      stream_url VARCHAR(500),
+      stream_protocol TEXT CHECK(stream_protocol IN ('RTSP','ONVIF','RTMP','MJPEG','GB28181','HIK_SDK','DAHUA_SDK','LOCAL_CAM','LOCAL_VIDEO','IMAGE_SEQ')),
+      -- 状态
+      status TEXT CHECK(status IN ('online','offline','maintenance','unconfigured')) DEFAULT 'unconfigured',
+      battery_pct INTEGER,
+      signal_strength INTEGER,
+      -- 识别策略（camera专用）
+      detection_enabled INTEGER DEFAULT 0,
+      detection_types TEXT DEFAULT '["fire","smoke","ebike","obstacle","door_open"]',
+      alert_threshold REAL DEFAULT 0.75,
+      -- 心跳与元数据
+      last_heartbeat DATETIME,
+      firmware_ver VARCHAR(20),
+      mqtt_topic VARCHAR(200),
+      remark TEXT,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (community_id) REFERENCES communities(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+
+    -- ====== 统一告警表（标准化AI输出接口） ======
+    CREATE TABLE IF NOT EXISTS alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      -- 来源
+      device_id INTEGER,
+      source_type TEXT CHECK(source_type IN ('ai_detection','sensor_trigger','resident_report','manual','third_party','system')) NOT NULL DEFAULT 'ai_detection',
+      -- 告警内容
+      alert_type TEXT NOT NULL,
+      severity TEXT CHECK(severity IN ('critical','warning','info')) NOT NULL DEFAULT 'warning',
+      title VARCHAR(200) NOT NULL,
+      description TEXT,
+      location_desc VARCHAR(200),
+      building_id INTEGER,
+      floor INTEGER,
+      -- AI检测结果
+      ai_confidence REAL,
+      ai_model_version VARCHAR(20),
+      screenshot_url VARCHAR(500),
+      raw_detection_data TEXT,
+      -- 处置状态机：pending_confirm→pending_dispatch→processing→pending_review→completed/false_alarm/overdue
+      status TEXT CHECK(status IN ('pending_confirm','pending_dispatch','processing','pending_review','completed','false_alarm','overdue')) DEFAULT 'pending_confirm',
+      -- 处置记录
+      assigned_to INTEGER,
+      handle_note TEXT,
+      fix_images TEXT DEFAULT '[]',
+      handle_time DATETIME,
+      review_by INTEGER,
+      review_note TEXT,
+      review_time DATETIME,
+      escalated INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (device_id) REFERENCES devices(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id),
+      FOREIGN KEY (assigned_to) REFERENCES users(id),
+      FOREIGN KEY (review_by) REFERENCES users(id)
+    );
+
+    -- ====== 隐患上报表 ======
+    CREATE TABLE IF NOT EXISTS hazard_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      display_name VARCHAR(10) NOT NULL,
+      report_type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      location_desc VARCHAR(200),
+      images TEXT DEFAULT '[]',
+      status TEXT CHECK(status IN ('pending','processing','resolved')) DEFAULT 'pending',
+      handler_note TEXT,
+      likes INTEGER DEFAULT 0,
+      liked_by TEXT DEFAULT '[]',
+      is_moderated INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    -- ====== 评论表 ======
+    CREATE TABLE IF NOT EXISTS report_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      display_name VARCHAR(10) NOT NULL,
+      content TEXT NOT NULL,
+      is_property INTEGER DEFAULT 0,
+      is_moderated INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (report_id) REFERENCES hazard_reports(id),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    -- ====== 审计日志 ======
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      user_name VARCHAR(50),
+      action VARCHAR(100) NOT NULL,
+      detail TEXT,
+      ip_address VARCHAR(45),
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    -- ====== 值班表 ======
+    CREATE TABLE IF NOT EXISTS duty_roster (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id INTEGER NOT NULL,
+      shift TEXT CHECK(shift IN ('morning','afternoon','night')) NOT NULL,
+      task TEXT,
+      duty_date DATE NOT NULL,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (staff_id) REFERENCES users(id)
+    );
+
+    -- ====== 视频源配置表（与devices解耦，一个设备可配置多路视频源） ======
+    CREATE TABLE IF NOT EXISTS device_streams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      stream_name VARCHAR(100),
+      stream_url VARCHAR(500),
+      stream_protocol TEXT CHECK(stream_protocol IN ('RTSP','ONVIF','RTMP','MJPEG','GB28181','HIK_SDK','DAHUA_SDK','LOCAL_CAM','LOCAL_VIDEO','IMAGE_SEQ','WEBRTC')),
+      resolution VARCHAR(20) DEFAULT '1080P',
+      fps INTEGER DEFAULT 25,
+      is_primary INTEGER DEFAULT 1,
+      username VARCHAR(50),
+      password VARCHAR(100),
+      status TEXT CHECK(status IN ('active','inactive','error')) DEFAULT 'active',
+      last_test_time DATETIME,
+      test_latency_ms INTEGER,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (device_id) REFERENCES devices(id)
+    );
+
+    -- ====== 工单日志表（记录工单每一步流转） ======
+    CREATE TABLE IF NOT EXISTS work_order_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_order_id INTEGER NOT NULL,
+      from_status VARCHAR(30),
+      to_status VARCHAR(30) NOT NULL,
+      action VARCHAR(100) NOT NULL,
+      operator_id INTEGER,
+      operator_name VARCHAR(50),
+      note TEXT,
+      images TEXT DEFAULT '[]',
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (work_order_id) REFERENCES alerts(id),
+      FOREIGN KEY (operator_id) REFERENCES users(id)
+    );
+
+    -- ====== 消防知识文章表 ======
+    CREATE TABLE IF NOT EXISTS knowledge_articles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title VARCHAR(200) NOT NULL,
+      summary VARCHAR(500),
+      content TEXT NOT NULL,
+      category TEXT CHECK(category IN ('policy','case','guide','tech','hot_news')) DEFAULT 'guide',
+      cover_image VARCHAR(500),
+      source VARCHAR(100),
+      author VARCHAR(50),
+      publish_time DATETIME DEFAULT (datetime('now','localtime')),
+      read_count INTEGER DEFAULT 0,
+      like_count INTEGER DEFAULT 0,
+      is_published INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    -- ====== 巡检记录表 ======
+    CREATE TABLE IF NOT EXISTS inspection_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      inspector_id INTEGER NOT NULL,
+      device_id INTEGER,
+      building_id INTEGER,
+      location_desc VARCHAR(200),
+      inspection_type TEXT CHECK(inspection_type IN ('daily','weekly','monthly','special','emergency')) DEFAULT 'daily',
+      check_items TEXT NOT NULL DEFAULT '[]',
+      result TEXT CHECK(result IN ('pass','fail','partial','na')) DEFAULT 'pass',
+      issues_found TEXT,
+      actions_taken TEXT,
+      images TEXT DEFAULT '[]',
+      inspected_at DATETIME DEFAULT (datetime('now','localtime')),
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (inspector_id) REFERENCES users(id),
+      FOREIGN KEY (device_id) REFERENCES devices(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+
+    -- ====== 激励政策表 ======
+    CREATE TABLE IF NOT EXISTS policy_incentives (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      policy_name VARCHAR(200) NOT NULL,
+      policy_type TEXT CHECK(policy_type IN ('subsidy','tax_reduction','insurance','credit','reward','special_fund')) NOT NULL,
+      authority VARCHAR(100),
+      description TEXT NOT NULL,
+      condition_text TEXT,
+      benefit_detail TEXT,
+      status TEXT CHECK(status IN ('active','pilot','pending','expired')) DEFAULT 'active',
+      applicable_objects TEXT DEFAULT '["property","resident","community","third_party"]',
+      effective_date DATE,
+      expiry_date DATE,
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    -- ====== 插入演示数据 ======
+    -- ====== 答题题库表 ======
+    CREATE TABLE IF NOT EXISTS quiz_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question TEXT NOT NULL,
+      options TEXT NOT NULL,
+      correct_index INTEGER NOT NULL,
+      explanation TEXT,
+      category TEXT CHECK(category IN ('escape','prevention','equipment','regulation','daily')) DEFAULT 'prevention',
+      difficulty TEXT CHECK(difficulty IN ('easy','medium','hard')) DEFAULT 'medium',
+      source VARCHAR(200),
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    -- ====== 楼道传感器数据表（mock真实结构） ======
+    CREATE TABLE IF NOT EXISTS hallway_sensors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      building_id INTEGER NOT NULL,
+      floor INTEGER NOT NULL,
+      location_desc VARCHAR(200),
+      smoke_ppm REAL DEFAULT 0,
+      temperature REAL DEFAULT 25,
+      has_obstacle INTEGER DEFAULT 0,
+      has_ebike INTEGER DEFAULT 0,
+      cable_well_status TEXT CHECK(cable_well_status IN ('sealed','damaged','open')) DEFAULT 'sealed',
+      door_closed INTEGER DEFAULT 1,
+      battery_pct INTEGER DEFAULT 85,
+      signal_strength INTEGER DEFAULT 90,
+      recorded_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+
+    -- ====== 监督台账表 ======
+    CREATE TABLE IF NOT EXISTS supervision_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      community_id INTEGER NOT NULL,
+      item_type TEXT CHECK(item_type IN ('alert_overdue','device_offline','inspection_missed','report_unhandled','rectification_overdue','other')) NOT NULL,
+      severity TEXT CHECK(severity IN ('critical','warning','info')) DEFAULT 'warning',
+      title VARCHAR(200) NOT NULL,
+      detail TEXT,
+      deadline DATE,
+      status TEXT CHECK(status IN ('pending','overdue','processing','done')) DEFAULT 'pending',
+      responsible_person VARCHAR(50),
+      handle_note TEXT,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (community_id) REFERENCES communities(id)
+    );
+
+    -- ====== 政策模拟方案存储表 ======
+    CREATE TABLE IF NOT EXISTS policy_simulations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name VARCHAR(200) NOT NULL,
+      subsidy_rate REAL DEFAULT 50,
+      coverage_rate REAL DEFAULT 60,
+      penalty_factor REAL DEFAULT 1,
+      result_json TEXT,
+      created_by INTEGER,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    );
+
+    -- ====== 项目进度表 ======
+    CREATE TABLE IF NOT EXISTS project_progress (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phase_name VARCHAR(100) NOT NULL,
+      description TEXT,
+      progress_pct REAL DEFAULT 0,
+      status TEXT CHECK(status IN ('not_started','in_progress','completed','blocked')) DEFAULT 'not_started',
+      assignee VARCHAR(50),
+      start_date DATE,
+      end_date DATE,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    -- ====== 系统性能指标表 ======
+    CREATE TABLE IF NOT EXISTS system_metrics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      metric_name VARCHAR(50) NOT NULL,
+      metric_value REAL,
+      unit VARCHAR(20),
+      recorded_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+
+    -- ====== 通知推送表 ======
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      title VARCHAR(200) NOT NULL,
+      content TEXT,
+      type TEXT CHECK(type IN ('alert','reminder','notice','system')) DEFAULT 'notice',
+      is_read INTEGER DEFAULT 0,
+      related_id INTEGER,
+      related_type VARCHAR(50),
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    -- ====== 多小区数据 ======
+    INSERT OR IGNORE INTO communities (id, name, address, total_buildings) VALUES
+      (1, '阳光花园小区', 'XX市XX区阳光路100号', 6),
+      (2, '翠苑新城', 'XX市XX区翠苑路50号', 4),
+      (3, '锦绣花园', 'XX市XX区锦绣路88号', 8),
+      (4, '金域华府', 'XX市XX区金域路20号', 3),
+      (5, '龙湖名邸', 'XX市XX区龙湖路66号', 5);
+
+    INSERT OR IGNORE INTO buildings (id, community_id, name, total_floors, units_per_floor) VALUES
+      (1, 1, '1栋', 28, 4), (2, 1, '2栋', 28, 4), (3, 1, '3栋', 28, 4),
+      (4, 2, '1栋', 26, 4), (5, 2, '2栋', 26, 4),
+      (6, 3, '1栋', 32, 4), (7, 3, '2栋', 32, 4), (8, 3, '3栋', 30, 4),
+      (9, 4, '1栋', 18, 4), (10, 5, '1栋', 24, 6);
+
+    INSERT OR IGNORE INTO users (id, phone, name, display_name, role, community_id, password_hash) VALUES
+      (1, '13800000001', '张先生', '张**', 'resident', 1, '$2a$10$dummy'),
+      (2, '13900000001', '李主管', '李主管', 'property', 1, '$2a$10$dummy'),
+      (3, '13600000001', '王管理员', '王管理员', 'admin', 1, '$2a$10$dummy');
+
+    -- 演示设备：8台
+    INSERT OR IGNORE INTO devices (id, device_sn, device_name, device_type, vendor, model, community_id, building_id, location_desc, door_type, floor, stream_protocol, status, detection_enabled) VALUES
+      (1, 'CAM-001', '1栋单元门摄像头', 'camera', '海康威视', 'DS-2CD2047G2-L', 1, 1, '1栋1层单元入口', 'unit_door', 1, 'RTSP', 'online', 1),
+      (2, 'CAM-002', '地库入口摄像头', 'camera', '大华', 'IPC-HDW5442TM-AS', 1, 2, 'B1层地库入口', 'garage_door', -1, 'RTSP', 'online', 1),
+      (3, 'CAM-003', '3栋8F防火门摄像头', 'camera', '宇视', 'IPC-B1241-I', 1, 3, '3栋8F电梯前室', 'fire_door', 8, 'ONVIF', 'online', 1),
+      (4, 'CAM-004', '1栋15F楼道摄像头', 'camera', '海康威视', 'DS-2CD2047G2-L', 1, 1, '1栋15F楼道', 'hallway', 15, 'RTSP', 'maintenance', 1),
+      (5, 'SENSOR-001', '1栋8F防火门门磁', 'door_magnet', '小米', 'MJ-DoorSensor', 1, 1, '1栋8F电梯前室防火门', 'fire_door', 8, NULL, 'online', 0),
+      (6, 'SENSOR-002', '3栋15F烟感', 'smoke_detector', '海康威视', 'NP-FY200', 1, 3, '3栋15F走廊', 'hallway', 15, NULL, 'online', 0),
+      (7, 'SENSOR-003', '2栋B1温感', 'temperature_sensor', '大华', 'DHI-HY-SM01', 1, 2, '2栋B1层地库', 'garage_door', -1, NULL, 'online', 0),
+      (8, 'CAM-005', '2栋5F电梯厅摄像头', 'camera', 'TP-Link', 'TL-IPC546HP', 1, 2, '2栋5F电梯厅', 'elevator', 5, 'RTSP', 'offline', 0);
+
+    -- 演示告警
+    INSERT OR IGNORE INTO alerts (id, device_id, source_type, alert_type, severity, title, description, location_desc, building_id, floor, ai_confidence, status, assigned_to, created_at) VALUES
+      (1, 3, 'ai_detection', 'door_open', 'warning', '防火门长时间未关闭', '3栋8F防火门持续开启超1小时，存在烟囱效应风险', '3栋8F电梯前室', 3, 8, 0.91, 'processing', 2, '2026-07-13 09:00:00'),
+      (2, 1, 'ai_detection', 'ebike', 'critical', '电动车进入楼道', '1栋单元门检测到电动车进入', '1栋1层单元入口', 1, 1, 0.88, 'pending_dispatch', NULL, '2026-07-13 08:30:00'),
+      (3, 2, 'ai_detection', 'smoke', 'warning', '地库烟雾浓度异常', 'B1地库烟雾传感器浓度偏高', 'B1层地库', 2, -1, 0.76, 'pending_confirm', NULL, '2026-07-13 10:00:00');
+
+    -- 工单日志演示
+    INSERT OR IGNORE INTO work_order_logs (id, work_order_id, from_status, to_status, action, operator_id, operator_name, note) VALUES
+      (1, 1, NULL, 'pending_confirm', 'AI检测生成告警', NULL, '系统', '置信度0.91，自动标记为待确认'),
+      (2, 1, 'pending_confirm', 'pending_dispatch', '确认为真实告警', 2, '李主管', '确认为防火门物理损坏'),
+      (3, 1, 'pending_dispatch', 'processing', '指派张师傅处理', 2, '李主管', '限期2小时内修复');
+
+    -- 知识文章演示
+    INSERT OR IGNORE INTO knowledge_articles (id, title, summary, content, category, source, author, publish_time, read_count, like_count) VALUES
+      (1, 'GB 35181—2025《重大火灾隐患判定规则》解读', '新国标全面收紧高层建筑隐患定级标准', '详细内容略...', 'policy', '应急管理部', '系统', '2025-12-01', 2356, 189),
+      (2, '南京"2·23"火灾事故：电动车电池热失控的致命后果', '2024年南京明尚西苑小区因电动车锂电池热失控引发重大火灾', '详细内容略...', 'case', '央视新闻', '系统', '2024-06-15', 5680, 432),
+      (3, '高层住宅防火门：生命之门为何必须常闭？', '防火门是阻止火势和烟气蔓延的关键屏障', '详细内容略...', 'guide', '消防协会', '系统', '2026-05-20', 3892, 567);
+
+    -- 巡检记录演示
+    INSERT OR IGNORE INTO inspection_records (id, inspector_id, device_id, building_id, location_desc, inspection_type, check_items, result, issues_found, inspected_at) VALUES
+      (1, 2, 1, 1, '1栋单元门', 'daily', '["门禁正常","闭门器正常","摄像头清洁"]', 'pass', NULL, '2026-07-13 08:00:00'),
+      (2, 2, 3, 3, '3栋8F防火门', 'daily', '["防火门关闭","闭门器正常","无杂物阻挡"]', 'fail', '闭门器弹簧断裂，门无法自动关闭', '2026-07-13 08:30:00'),
+      (3, 2, NULL, 2, '2栋全楼消防通道', 'weekly', '["通道畅通","应急灯正常","疏散指示清晰"]', 'partial', '5层通道堆放装修材料', '2026-07-12 10:00:00');
+
+    -- 激励政策演示
+    INSERT OR IGNORE INTO policy_incentives (id, policy_name, policy_type, authority, description, condition_text, benefit_detail, status) VALUES
+      (1, '消防设施改造补贴', 'subsidy', '住建局/财政局', '高层住宅防火门更换补贴50%、消防设施更新补贴30%，单小区上限50万元', '纳入智慧消防监测系统+年度安全评估达标', '最高50万元/小区', 'active'),
+      (2, '物业消防管理税收加计扣除', 'tax_reduction', '税务局', '物业企业消防管理支出按150%加计扣除', '年度无重大消防事故+系统在线率>95%', '年均减税2-5万元', 'active'),
+      (3, '居民消防积分激励', 'credit', '社区/物业', '上报隐患+5分，完成答题+10分，家庭自查达标+20分/月，100分=50元物业费抵扣', '积分当年有效', '年均200-500元/户', 'pilot'),
+      (4, '消防保险联动优惠', 'insurance', '保险公司', '接入智慧消防系统的小区，火灾保险费率下浮10-15%', '系统连续运行6个月以上', '保费下降10-15%', 'active');
+
+    -- ====== 题库数据（20道，来源标注官方渠道） ======
+    INSERT OR IGNORE INTO quiz_questions (id, question, options, correct_index, explanation, category, difficulty, source) VALUES
+      (1, '高层住宅发生火灾时，以下哪种做法是正确的？', '["乘坐电梯快速下楼","用湿毛巾捂住口鼻走疏散楼梯","跳窗逃生","躲在衣柜里等待救援"]', 1, '火灾时电梯可能断电导致被困，应使用疏散楼梯逃生。湿毛巾可过滤部分有毒烟气。', 'escape', 'medium', '应急管理部《高层建筑火灾逃生指南》'),
+      (2, '常闭式防火门在平时应该保持什么状态？', '["保持敞开","保持关闭","用砖头顶住","拆掉闭门器"]', 1, '常闭式防火门必须保持关闭状态，才能在火灾时阻止烟气和火势蔓延。', 'prevention', 'easy', 'GB 50016《建筑设计防火规范》'),
+      (3, '电动车应该在哪里充电？', '["推进家里","在楼道里","在指定集中充电桩","从窗户拉电线"]', 2, '电动车应在指定集中充电区域充电，严禁进楼入户、飞线充电。', 'prevention', 'easy', '应急管理部《高层民用建筑消防安全管理规定》'),
+      (4, '发现楼道有杂物堵塞消防通道，应该怎么办？', '["无所谓","拍照上报物业","自己也放点","等别人处理"]', 1, '消防通道必须保持畅通。发现堵塞应及时向物业反映或通过正规渠道上报。', 'prevention', 'easy', '《消防法》第28条'),
+      (5, '电缆井防火封堵的主要作用是？', '["美观","阻止火势和烟气向上蔓延","隔音","防老鼠"]', 1, '电缆井是高层建筑的竖向通道，若防火封堵不到位，会产生"烟囱效应"。', 'prevention', 'medium', 'GB 50217《电力工程电缆设计规范》'),
+      (6, '以下哪种物品不应放在疏散楼梯间？', '["灭火器","应急灯","旧家具和纸箱","疏散指示标志"]', 2, '疏散楼梯间严禁堆放杂物，旧家具和纸箱等可燃物会阻碍逃生并增加火灾风险。', 'prevention', 'easy', '《消防法》第28条'),
+      (7, '高层住宅外墙保温材料应选用？', '["越便宜越好","易燃材料","不燃或难燃材料","泡沫塑料"]', 2, '根据GB 50016，高层住宅外墙保温材料必须使用A级(不燃)或B1级(难燃)材料。', 'regulation', 'medium', 'GB 50016《建筑设计防火规范》'),
+      (8, '闻到楼道有烧焦味或看到烟雾，首先应该？', '["开门查看","立即拨打119并通知物业","不管继续睡","发朋友圈"]', 1, '发现异常应立即报警并通知物业，同时做好自身防护。切勿盲目开门查看。', 'escape', 'easy', '应急管理部消防局宣传资料'),
+      (9, '灭火器压力表指针在什么区域表示正常？', '["红色","绿色","黄色","蓝色"]', 1, '灭火器压力表指针在绿色区域表示压力正常，可以使用。', 'equipment', 'easy', 'GA 95《灭火器维修与报废规程》'),
+      (10, '高层住宅室内消火栓应多久检查一次？', '["每月","每季度","每年","不用检查"]', 1, '根据规定，室内消火栓应每月进行一次外观检查和放水试验。', 'equipment', 'medium', 'GB 50974《消防给水及消火栓系统技术规范》'),
+      (11, '火灾时，以下哪种门可以阻止烟火蔓延？', '["普通木门","防火门","玻璃门","卷帘门"]', 1, '防火门具有一定耐火极限，可在一定时间内阻止火势和烟气蔓延。', 'prevention', 'easy', 'GB 12955《防火门》'),
+      (12, '家庭中应配备哪种消防器材？', '["灭火器","防烟面罩","灭火毯","以上都是"]', 3, '家庭应配备灭火器、防烟面罩、灭火毯等基本消防器材，并定期检查有效期。', 'equipment', 'medium', '中国消防协会《家庭消防安全指南》'),
+      (13, '高层住宅火灾中，烟气上升速度约为？', '["0.5米/秒","1-2米/秒","3-5米/秒","10米/秒"]', 2, '烟气在楼梯间等竖向通道中上升速度可达3-5米/秒，远超人的爬楼速度。', 'escape', 'hard', '中国科学技术大学火灾科学国家重点实验室'),
+      (14, '电器着火时，首先应该？', '["用水泼","切断电源","用灭火器","逃跑"]', 1, '电器着火必须先切断电源，再用干粉灭火器或灭火毯扑救。严禁用水扑救带电火灾。', 'escape', 'medium', '应急管理部消防局'),
+      (15, '以下哪项不是火灾逃生的正确做法？', '["低姿匍匐前进","用湿毛巾捂口鼻","乘坐电梯","沿疏散指示逃生"]', 2, '火灾时严禁乘坐电梯，电梯井是烟气扩散的主要通道，且可能断电被困。', 'escape', 'easy', '应急管理部《高层建筑火灾逃生指南》'),
+      (16, '高层住宅消防控制室应保证几人值班？', '["1人","2人","3人","不需要"]', 1, '消防控制室应保证24小时双人值班，且值班人员须持证上岗。', 'regulation', 'hard', 'GB 25201《建筑消防设施的维护管理》'),
+      (17, '使用灭火器灭火时，应对准火焰的什么部位？', '["顶部","中部","根部","任意部位"]', 2, '使用灭火器应对准火焰根部喷射，由近及远，左右扫射，快速推进。', 'equipment', 'medium', '中国消防协会培训教材'),
+      (18, '以下哪种行为容易引发高层住宅火灾？', '["卧床吸烟","私拉电线","使用劣质充电器","以上都是"]', 3, '卧床吸烟、私拉乱接电线、使用劣质充电器都可能引发火灾。', 'prevention', 'easy', '应急管理部消防局历年火灾统计'),
+      (19, '高层住宅防火检查中，"三清三关"指的是？', '["清走道、清阳台、清厨房；关火源、关电源、关气源","不清楚","清垃圾、清杂物、清水源","关门、关窗、关灯"]', 0, '"三清三关"是家庭防火的基本要求：清走道、清阳台、清厨房；关火源、关电源、关气源。', 'daily', 'easy', '应急管理部消防局宣传资料'),
+      (20, '火灾发生后，以下哪项描述是正确的？', '["浓烟主要在上层","贴近地面的空气相对清洁","应直立快速奔跑","开门前不需要试探门把手温度"]', 1, '火灾时烟气上升聚集在上层，贴近地面约30cm处空气相对清洁，应低姿匍匐前进。', 'escape', 'hard', '中国科学技术大学火灾科学国家重点实验室');
+
+    -- ====== 楼道传感器mock数据（3栋楼×28层=84条记录，代表性数据） ======
+    INSERT OR IGNORE INTO hallway_sensors (id, building_id, floor, location_desc, smoke_ppm, temperature, has_obstacle, has_ebike, cable_well_status, door_closed, battery_pct, signal_strength, recorded_at) VALUES
+      (1, 1, 1, '1栋1F走廊', 0.5, 28.2, 0, 0, 'sealed', 1, 92, 95, datetime('now','localtime')),
+      (2, 1, 5, '1栋5F走廊', 0.8, 27.5, 0, 0, 'sealed', 1, 88, 91, datetime('now','localtime')),
+      (3, 1, 8, '1栋8F电梯前室', 1.2, 27.1, 0, 0, 'sealed', 0, 72, 88, datetime('now','localtime')),
+      (4, 1, 10, '1栋10F楼梯间', 1.0, 26.8, 1, 0, 'sealed', 1, 85, 90, datetime('now','localtime')),
+      (5, 1, 12, '1栋12F走廊', 0.9, 27.0, 1, 0, 'damaged', 1, 80, 85, datetime('now','localtime')),
+      (6, 1, 15, '1栋15F电梯前室', 1.5, 27.8, 0, 0, 'sealed', 1, 78, 90, datetime('now','localtime')),
+      (7, 1, 20, '1栋20F走廊', 0.6, 26.5, 0, 0, 'sealed', 1, 91, 93, datetime('now','localtime')),
+      (8, 2, 1, '2栋1F单元入口', 1.8, 30.5, 0, 1, 'sealed', 1, 85, 89, datetime('now','localtime')),
+      (9, 2, 5, '2栋5F走廊', 4.2, 28.5, 0, 0, 'sealed', 1, 82, 86, datetime('now','localtime')),
+      (10, 2, 8, '2栋8F电梯前室', 1.0, 27.2, 0, 0, 'damaged', 1, 75, 82, datetime('now','localtime')),
+      (11, 2, -1, '2栋B1地库通道', 6.5, 32.1, 1, 0, 'open', 0, 65, 72, datetime('now','localtime')),
+      (12, 3, 3, '3栋3F走廊', 0.7, 26.8, 0, 0, 'sealed', 1, 90, 94, datetime('now','localtime')),
+      (13, 3, 5, '3栋5F走廊', 2.5, 27.8, 0, 1, 'sealed', 1, 83, 87, datetime('now','localtime')),
+      (14, 3, 8, '3栋8F电梯前室', 1.1, 27.0, 0, 0, 'sealed', 1, 87, 90, datetime('now','localtime')),
+      (15, 3, 15, '3栋15F走廊', 0.9, 26.9, 0, 0, 'sealed', 1, 79, 84, datetime('now','localtime')),
+      (16, 3, 20, '3栋20F电梯前室', 0.5, 26.3, 0, 0, 'sealed', 0, 45, 62, datetime('now','localtime'));
+
+    -- ====== 监督台账mock数据 ======
+    INSERT OR IGNORE INTO supervision_ledger (id, community_id, item_type, severity, title, detail, deadline, status, responsible_person) VALUES
+      (1, 3, 'alert_overdue', 'critical', '锦绣花园3栋B1地库门异常开启超48小时', '告警#3持续未处理，地库防火门长期开启存在烟囱效应风险', '2026-07-11', 'overdue', '锦绣花园物业'),
+      (2, 2, 'device_offline', 'warning', '翠苑新城2栋8F传感器离线超7天', '设备SENSOR-002 电池耗尽，多次提醒未更换', '2026-07-08', 'overdue', '翠苑新城物业'),
+      (3, 5, 'inspection_missed', 'warning', '龙湖名邸本周防火门巡检任务未完成', '按计划应于7月12日前完成全楼防火门巡检，至今未提交记录', '2026-07-12', 'pending', '龙湖名邸物业'),
+      (4, 1, 'report_unhandled', 'warning', '阳光花园1栋10F杂物堆积上报3天未回复', '居民陈先生于7月9日上报，至今未处理', '2026-07-10', 'overdue', '李主管'),
+      (5, 3, 'rectification_overdue', 'critical', '锦绣花园3栋20F传感器电池耗尽', '设备离线超4天，多次派单未响应', '2026-07-09', 'overdue', '锦绣花园物业'),
+      (6, 4, 'alert_overdue', 'info', '金域华府消防演练报告已归档', '本月消防疏散演练完成，演练报告审核通过', '2026-07-05', 'done', '金域华府物业'),
+      (7, 5, 'rectification_overdue', 'warning', '龙湖名邸5栋消防栓水压不足', '维修申请已提交，待审批', '2026-07-20', 'pending', '龙湖名邸物业'),
+      (8, 2, 'inspection_missed', 'info', '翠苑新城上月电缆井整改已复查验收', '封堵材料更换完毕，复查合格', '2026-07-15', 'done', null);
+
+    -- ====== 项目进度 ======
+    INSERT OR IGNORE INTO project_progress (id, phase_name, description, progress_pct, status, start_date, end_date) VALUES
+      (1, '需求调研', '完成5个小区调研+4套问卷', 100, 'completed', '2026-01-15', '2026-03-31'),
+      (2, '原型设计', '前端30页+后端API设计', 100, 'completed', '2026-04-01', '2026-05-31'),
+      (3, 'MVP开发', '前端后端联调+设备管理+告警闭环', 80, 'in_progress', '2026-06-01', '2026-08-31'),
+      (4, '试点部署', '阳光花园小区试点+用户测试', 10, 'not_started', '2026-09-01', '2026-10-31'),
+      (5, '推广运营', '5个小区推广+保险联动', 0, 'not_started', '2026-11-01', '2026-12-31');
+
+    -- ====== 系统性能指标 ======
+    INSERT OR IGNORE INTO system_metrics (metric_name, metric_value, unit, recorded_at) VALUES
+      ('api_avg_response_ms', 8.5, 'ms', datetime('now','localtime')),
+      ('db_size_mb', 2.4, 'MB', datetime('now','localtime')),
+      ('ws_connections', 0, '个', datetime('now','localtime')),
+      ('uptime_hours', 48, 'h', datetime('now','localtime'));
+
+    -- ====== 通知推送 ======
+    INSERT OR IGNORE INTO notifications (id, user_id, title, content, type, related_id, related_type) VALUES
+      (1, 2, '新告警待确认', '3栋8F防火门AI检测到门未关闭（置信度91%）', 'alert', 1, 'alert'),
+      (2, 2, '工单超期提醒', 'WO-003 1栋10F杂物清理工单已超期，请尽快处理', 'reminder', 3, 'work_order'),
+      (3, 1, '上报处理完成', '您7月10日上报的3栋15F防火门问题已修复', 'notice', 1, 'report');
+  `)
+
+  console.log('✅ 数据库初始化完成')
+}
+
+// ====== 查询辅助函数 ======
+export function query<T = any>(sql: string, params: any[] = []): T[] {
+  return db.prepare(sql).all(...params) as T[]
+}
+
+export function queryOne<T = any>(sql: string, params: any[] = []): T | undefined {
+  return db.prepare(sql).get(...params) as T | undefined
+}
+
+export function execute(sql: string, params: any[] = []): { changes: number; lastInsertRowid: number | bigint } {
+  return db.prepare(sql).run(...params)
+}
+
+// db is internal; use query/queryOne/execute for all DB access
+import { Request, Response, NextFunction } from 'express'
+import jwt from 'jsonwebtoken'
+
+const JWT_SECRET = process.env.JWT_SECRET || 'highrise-fire-safety-jwt-secret-2026'
+const JWT_EXPIRES = '7d'
+
+export interface AuthUser { userId: number; phone: string; name: string; role: string }
+declare global { namespace Express { interface Request { user?: AuthUser } } }
+
+export function generateToken(user: AuthUser): string {
+  return jwt.sign(user, JWT_SECRET, { expiresIn: JWT_EXPIRES })
+}
+
+export function verifyToken(token: string): AuthUser {
+  return jwt.verify(token, JWT_SECRET) as AuthUser
+}
+
+// 必须登录
+export function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization
+  if (!authHeader?.startsWith('Bearer ')) {
+    return res.status(401).json({ error: '未登录，请先登录' })
+  }
+  try {
+    req.user = verifyToken(authHeader.slice(7))
+    next()
+  } catch {
+    return res.status(401).json({ error: '登录已过期，请重新登录' })
+  }
+}
+
+// 角色权限
+export function requireRole(...roles: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user) return res.status(401).json({ error: '未登录' })
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ error: '权限不足，您的角色无法访问此功能' })
+    }
+    next()
+  }
+}

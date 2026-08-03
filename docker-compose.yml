@@ -1,0 +1,25 @@
+version: '3.8'
+
+services:
+  # 主应用（前端Nginx + 后端Node.js）
+  app:
+    build: .
+    container_name: fire-safety-app
+    ports:
+      - "80:80"
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - JWT_SECRET=${JWT_SECRET:-highrise-fire-safety-jwt-secret-2026}
+      - DB_PATH=/app/data/fire_safety.db
+      - CORS_ORIGIN=${CORS_ORIGIN:-*}
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/logs:/app/logs
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

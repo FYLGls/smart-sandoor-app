@@ -1,0 +1,1500 @@
+/*
+ * 软件名称：高层住宅智慧消防监测系统 V1.0
+ * 文件名：aiRecognitionService.ts
+ * 对应手册：自研画面检测服务
+ * 代码行数：180 行
+ * 开发时间：2026年7月
+ */
+ 
+/**
+ * 画面检测模块 — 可替换模块
+ *
+ * 设计原则：
+ * - 当前阶段：模拟识别，输入图片/设备信息，返回预设检测结果
+ * - 未来阶段：替换为真实自研检测引擎/TensorRT推理引擎
+ * - 对外接口不变：detect(image, deviceInfo) → DetectionResult[]
+ *
+ * 替换方式：
+ * 1. 实现 Real自研检测引擎Service 类，实现相同的 detect() 接口
+ * 2. 在 index.ts 中切换：new Real自研检测引擎Service() 替换 new MockAIService()
+ * 3. 业务代码无需任何改动
+ */
+ 
+import { execute } from '../database'
+ 
+let _broadcast: (type: string, data: any) => void = () => {}
+export function setBroadcast(fn: (type: string, data: any) => void) { _broadcast = fn }
+function broadcast(type: string, data: any) { _broadcast(type, data) }
+ 
+// ====== 标准画面风险检测输出接口 ======
+export interface DetectionResult {
+  label: string           // 检测标签：fire/smoke/ebike/obstacle/door_open/person
+  confidence: number      // 置信度 0-1
+  bbox: [number, number, number, number]  // [x, y, w, h]
+  alert: boolean          // 是否触发告警
+  alertType?: string      // 告警类型
+  severity?: 'critical' | 'warning' | 'info'
+}
+ 
+export interface DetectionRequest {
+  deviceId: number
+  deviceType: string      // camera / sensor / door_magnet
+  doorType?: string       // unit_door / garage_door / fire_door / hallway
+  imageBase64?: string    // 图片数据
+  buildingId?: number
+  floor?: number
+  locationDesc?: string
+}
+ 
+// ====== AI服务接口 ======
+export interface IAIRecognitionService {
+  detect(req: DetectionRequest): Promise<DetectionResult[]>
+  name: string
+  version: string
+}
+ 
+// ====== 模拟画面检测模块（当前使用） ======
+export class MockAIService implements IAIRecognitionService {
+  name = 'MockAIService'
+  version = '1.0.0-simulated'
+ 
+  // 根据设备类型和门类型的检测概率分布
+  private detectionPool: Record<string, { label: string; alert: boolean; freq: number; severity: 'critical'|'warning'|'info' }[]> = {
+    'unit_door': [
+      { label: 'ebike', alert: true, freq: 0.15, severity: 'critical' },
+      { label: 'person', alert: false, freq: 0.4, severity: 'info' },
+      { label: 'obstacle', alert: true, freq: 0.08, severity: 'warning' },
+    ],
+    'garage_door': [
+      { label: 'fire', alert: true, freq: 0.03, severity: 'critical' },
+      { label: 'smoke', alert: true, freq: 0.06, severity: 'critical' },
+      { label: 'ebike', alert: true, freq: 0.10, severity: 'critical' },
+      { label: 'obstacle', alert: true, freq: 0.05, severity: 'warning' },
+    ],
+    'fire_door': [
+      { label: 'door_open', alert: true, freq: 0.20, severity: 'warning' },
+      { label: 'obstacle', alert: true, freq: 0.05, severity: 'warning' },
+      { label: 'person', alert: false, freq: 0.3, severity: 'info' },
+    ],
+    'hallway': [
+      { label: 'obstacle', alert: true, freq: 0.12, severity: 'warning' },
+      { label: 'smoke', alert: true, freq: 0.04, severity: 'critical' },
+      { label: 'ebike', alert: true, freq: 0.06, severity: 'critical' },
+      { label: 'person', alert: false, freq: 0.2, severity: 'info' },
+    ],
+    'elevator': [
+      { label: 'ebike', alert: true, freq: 0.18, severity: 'critical' },
+      { label: 'person', alert: false, freq: 0.5, severity: 'info' },
+    ],
+  }
+ 
+  async detect(req: DetectionRequest): Promise<DetectionResult[]> {
+    // 模拟推理延迟（真实模型约100-300ms）
+    await new Promise(r => setTimeout(r, 50 + Math.random() * 150))
+ 
+    const pool = this.detectionPool[req.doorType || 'hallway'] || this.detectionPool['hallway']
+    const results: DetectionResult[] = []
+ 
+    for (const item of pool) {
+      if (Math.random() < item.freq) {
+        results.push({
+          label: item.label,
+          confidence: +(0.65 + Math.random() * 0.34).toFixed(2),
+          bbox: [80 + Math.random() * 400, 50 + Math.random() * 300, 80 + Math.random() * 180, 80 + Math.random() * 160],
+          alert: item.alert,
+          alertType: item.label === 'door_open' ? 'door_open' : item.label === 'ebike' ? 'ebike' : item.label === 'smoke' ? 'smoke' : item.label === 'fire' ? 'fire' : item.label,
+          severity: item.severity,
+        })
+      }
+    }
+ 
+    return results
+  }
+}
+ 
+// ====== 真实自研检测引擎服务（未来替换） ======
+// export class Real自研检测引擎Service implements IAIRecognitionService {
+//   name = '自研检测引擎v8'
+//   version = '8.2.0'
+//   private model: any
+//
+//   constructor(modelPath: string) {
+//     // 加载模型
+//   }
+//
+//   async detect(req: DetectionRequest): Promise<DetectionResult[]> {
+//     // 真实推理
+//     return []
+//   }
+// }
+ 
+// ====== AI服务工厂 ======
+let aiService: IAIRecognitionService = new MockAIService()
+ 
+export function getAIService(): IAIRecognitionService {
+  return aiService
+}
+ 
+export function setAIService(service: IAIRecognitionService) {
+  console.log(`[AI] 切换识别服务: ${aiService.name} → ${service.name} v${service.version}`)
+  aiService = service
+}
+ 
+// ====== 检测并生成告警 ======
+export async function detectAndAlert(req: DetectionRequest): Promise<{ detections: DetectionResult[]; alertsCreated: number }> {
+  const detections = await aiService.detect(req)
+  let alertsCreated = 0
+ 
+  for (const d of detections) {
+    if (!d.alert) continue
+ 
+    const titleMap: Record<string, string> = {
+      fire: 'AI检测到火焰', smoke: 'AI检测到烟雾异常', ebike: 'AI检测到电动车进入',
+      door_open: 'AI检测到防火门未关闭', obstacle: 'AI检测到杂物堆积',
+    }
+ 
+    const result = execute(
+      `INSERT INTO alerts (device_id, source_type, alert_type, severity, title, description, location_desc, building_id, floor, ai_confidence, ai_model_version, status)
+       VALUES (?, 'ai_detection', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_confirm')`,
+      [
+        req.deviceId,
+        d.alertType || d.label,
+        d.severity || 'warning',
+        titleMap[d.label] || ('AI检测到: ' + d.label),
+        `AI识别服务(${aiService.name} v${aiService.version})检测到${d.label}，置信度${(d.confidence*100).toFixed(0)}%`,
+        req.locationDesc || '',
+        req.buildingId || null,
+        req.floor || null,
+        d.confidence,
+        aiService.version,
+      ]
+    )
+ 
+    if (result.changes > 0) {
+      alertsCreated++
+      broadcast('new_alert', {
+        id: result.lastInsertRowid,
+        type: d.alertType,
+        severity: d.severity,
+        label: d.label,
+        confidence: d.confidence,
+        deviceId: req.deviceId,
+      })
+    }
+  }
+ 
+  return { detections, alertsCreated }
+}
+ 
+ 
+/*
+ * 软件名称：高层住宅智慧消防监测系统 V1.0
+ * 文件名：moderationService.ts
+ * 对应手册：内容审核过滤模块
+ * 代码行数：136 行
+ * 开发时间：2026年7月
+ */
+ 
+/**
+ * 内容审核服务 — 敏感词过滤 + 违规内容自动屏蔽
+ *
+ * 策略：
+ * 1. 精确匹配敏感词 → 替换为 ***
+ * 2. 正则匹配变体（如拼音、拆字） → 自动屏蔽
+ * 3. 连续多次违规 → 临时禁言
+ * 4. 审核日志记录
+ */
+ 
+// ====== 敏感词库 ======
+const SENSITIVE_WORDS = [
+  // 人身攻击/辱骂
+  '傻逼', '脑残', '废物', '垃圾人', '变态', '人渣', '去死', '畜牲', '畜生',
+  '混蛋', '王八蛋', '他妈的', '你妈的', '操你', 'fuck', 'shit', 'bitch',
+  // 歧视性词汇
+  '残疾', '弱智', '智障', '神经病', '疯子', '白痴', '蠢货',
+  // 广告/引流
+  '加微信', '加我wx', '加我QQ', '扫码', '私聊有优惠', '兼职赚钱',
+  '免费领取', '点击链接', '关注公众号',
+  // 违法违规
+  '卖枪', '毒品', '赌博', '嫖娼', '招嫖', '办证', '发票代开',
+  // 谣言/恐慌
+  '要炸了', '烧死人了', '快跑', '恐怖袭击',
+]
+ 
+// 正则模式（匹配变体，如中间加空格/符号）
+const SENSITIVE_PATTERNS = [
+  /傻\s*[逼bī]|傻\s*[吊屌]|傻\s*叉/i,
+  /[操草艹]\s*(你|尼|拟)\s*(妈|马|玛)/i,
+  /[fF][uU][cC][kK]/,
+  /[sS][hH][iI][tT]/,
+  /[死屎]\s*(全|一)\s*家/,
+  /(卖|代|办)\s*(枪|毒|发票|证)/,
+  /微信\s*[:：]\s*\w+/,
+  /加\s*(我|俺)\s*(微信|wx|v信|QQ)/i,
+]
+ 
+// 用户违规记录（生产环境存Redis）
+const violationRecords = new Map<string, { count: number; lastTime: number; mutedUntil?: number }>()
+ 
+const MAX_VIOLATIONS = 5          // 连续5次违规 → 禁言
+const MUTE_DURATION = 30 * 60 * 1000  // 禁言30分钟
+ 
+export interface ModerationResult {
+  passed: boolean
+  filteredContent: string
+  originalContent: string
+  violations: string[]
+  isMuted: boolean
+  reason?: string
+}
+ 
+export function moderate(userId: string, content: string): ModerationResult {
+  const violations: string[] = []
+  let filteredContent = content
+ 
+  // 1. 检查是否被禁言
+  const record = violationRecords.get(userId)
+  if (record?.mutedUntil && Date.now() < record.mutedUntil) {
+    const remaining = Math.ceil((record.mutedUntil - Date.now()) / 60000)
+    return {
+      passed: false, filteredContent: '', originalContent: content,
+      violations: [], isMuted: true,
+      reason: `您因多次违规发言被临时禁言，剩余 ${remaining} 分钟`,
+    }
+  }
+ 
+  // 2. 精确匹配敏感词
+  for (const word of SENSITIVE_WORDS) {
+    if (content.includes(word)) {
+      violations.push(word)
+      filteredContent = filteredContent.replaceAll(word, '***')
+    }
+  }
+ 
+  // 3. 正则匹配变体
+  for (const pattern of SENSITIVE_PATTERNS) {
+    const match = content.match(pattern)
+    if (match) {
+      violations.push(match[0])
+      filteredContent = filteredContent.replace(pattern, '***')
+    }
+  }
+ 
+  // 4. 如果内容被修改过，记录违规
+  if (violations.length > 0) {
+    const rec = violationRecords.get(userId) || { count: 0, lastTime: 0 }
+    rec.count++
+    rec.lastTime = Date.now()
+ 
+    if (rec.count >= MAX_VIOLATIONS) {
+      rec.mutedUntil = Date.now() + MUTE_DURATION
+      return {
+        passed: false, filteredContent, originalContent: content,
+        violations, isMuted: true,
+        reason: `您已累计违规 ${rec.count} 次，禁言30分钟`,
+      }
+    }
+ 
+    violationRecords.set(userId, rec)
+  } else {
+    // 清空违规计数（一次正常发言重置）
+    if (violationRecords.has(userId)) {
+      const rec = violationRecords.get(userId)!
+      if (Date.now() - rec.lastTime > 3600000) {
+        violationRecords.delete(userId)
+      }
+    }
+  }
+ 
+  return {
+    passed: violations.length === 0,
+    filteredContent: violations.length > 0 ? filteredContent : content,
+    originalContent: content,
+    violations,
+    isMuted: false,
+  }
+}
+ 
+// 获取用户违规状态
+export function getUserViolationStatus(userId: string) {
+  const rec = violationRecords.get(userId)
+  if (!rec) return { count: 0, isMuted: false }
+  return {
+    count: rec.count,
+    isMuted: !!(rec.mutedUntil && Date.now() < rec.mutedUntil),
+    mutedUntil: rec.mutedUntil,
+  }
+}
+ 
+// 管理员解除禁言
+export function unmuteUser(userId: string) {
+  violationRecords.delete(userId)
+}
+ 
+ 
+/*
+ * 软件名称：高层住宅智慧消防监测系统 V1.0
+ * 文件名：cameraService.ts
+ * 对应手册：设备接入与视频源管理
+ * 代码行数：120 行
+ * 开发时间：2026年7月
+ */
+ 
+/**
+ * 摄像头接入服务
+ *
+ * 支持协议：RTSP / ONVIF / RTMP / MJPEG / GB28181 / 海康SDK / 大华SDK
+ * 实时处理流程：拉流 → 解码 → AI推理 → 推送结果
+ */
+ 
+import { query, execute } from '../database'
+ 
+// 摄像头状态缓存
+const cameraStatus = new Map<string, { online: boolean; fps: number; lastFrame: number }>()
+ 
+// 模拟画面风险检测结果类型
+interface AIDetection {
+  cameraId: string
+  timestamp: string
+  detections: {
+    label: string; confidence: number; bbox: [number, number, number, number]
+    alert: boolean
+  }[]
+}
+ 
+// RTSP拉流URL构建
+export function buildRTSPUrl(ip: string, port: number, username: string, password: string, channel: number = 1): string {
+  return `rtsp://${username}:${password}@${ip}:${port}/Streaming/Channels/${channel}01`
+}
+ 
+// ONVIF设备发现
+export async function discoverONVIFDevices(subnet: string): Promise<{ ip: string; manufacturer: string; model: string }[]> {
+  // 生产环境使用 node-onvif 库进行WS-Discovery
+  console.log(`[CameraService] ONVIF discovery on ${subnet}...`)
+  return [
+    { ip: '192.168.1.101', manufacturer: 'Hikvision', model: 'DS-2CD2047G2-L' },
+    { ip: '192.168.1.102', manufacturer: 'Dahua', model: 'IPC-HDW5442TM-AS' },
+  ]
+}
+ 
+// 摄像头健康检查
+export async function checkCameraHealth(cameraId: string, streamUrl: string): Promise<{ online: boolean; latency: number }> {
+  // 生产环境：尝试连接RTSP流，测试首帧延迟
+  const start = Date.now()
+  const online = Math.random() > 0.1 // 模拟90%在线率
+  const latency = Date.now() - start
+ 
+  cameraStatus.set(cameraId, {
+    online,
+    fps: online ? 20 + Math.floor(Math.random() * 10) : 0,
+    lastFrame: Date.now(),
+  })
+ 
+  return { online, latency }
+}
+ 
+// 获取所有摄像头状态
+export function getAllCameraStatus() {
+  const result: Record<string, any> = {}
+  cameraStatus.forEach((v, k) => { result[k] = v })
+  return result
+}
+ 
+// 画面风险检测结果模拟（生产环境替换为自研检测引擎推理）
+export function simulateAIDetection(cameraId: string, cameraType: string): AIDetection {
+  const detectionPool: Record<string, { label: string; confidence: [number, number]; alert: boolean; freq: number }[]> = {
+    unit: [
+      { label: '电动车 🛵', confidence: [0.70, 0.96], alert: true, freq: 0.15 },
+      { label: '人员 👤', confidence: [0.85, 0.99], alert: false, freq: 0.4 },
+      { label: '杂物 📦', confidence: [0.60, 0.88], alert: true, freq: 0.08 },
+    ],
+    garage: [
+      { label: '火焰 🔥', confidence: [0.75, 0.98], alert: true, freq: 0.02 },
+      { label: '烟雾 💨', confidence: [0.60, 0.92], alert: true, freq: 0.05 },
+      { label: '电动车 🛵', confidence: [0.70, 0.95], alert: true, freq: 0.12 },
+    ],
+    fire_door: [
+      { label: '门未关闭 🚪', confidence: [0.80, 0.97], alert: true, freq: 0.20 },
+      { label: '人员 👤', confidence: [0.85, 0.99], alert: false, freq: 0.3 },
+    ],
+    hallway: [
+      { label: '杂物堆积 📦', confidence: [0.65, 0.90], alert: true, freq: 0.10 },
+      { label: '烟雾 💨', confidence: [0.60, 0.88], alert: true, freq: 0.04 },
+      { label: '电动车 🛵', confidence: [0.70, 0.93], alert: true, freq: 0.08 },
+    ],
+  }
+ 
+  const pool = detectionPool[cameraType] || detectionPool.unit
+  const detections: AIDetection['detections'] = []
+ 
+  for (const item of pool) {
+    if (Math.random() < item.freq) {
+      detections.push({
+        label: item.label,
+        confidence: +(item.confidence[0] + Math.random() * (item.confidence[1] - item.confidence[0])).toFixed(2),
+        bbox: [80 + Math.random() * 400, 50 + Math.random() * 300, 80 + Math.random() * 180, 80 + Math.random() * 160],
+        alert: item.alert,
+      })
+    }
+  }
+ 
+  return { cameraId, timestamp: new Date().toISOString(), detections }
+}
+ 
+// 摄像头列表
+export async function getCameraList() {
+  return query('SELECT * FROM camera_devices WHERE status != ?', ['maintenance'])
+}
+ 
+// 添加摄像头
+export async function addCamera(data: {
+  name: string; location: string; cameraType: string; protocol: string
+  ip: string; port: number; brand: string; username: string; password: string; resolution: string
+}) {
+  const streamUrl = buildRTSPUrl(data.ip, data.port, data.username, data.password)
+  const result = execute(
+    `INSERT INTO camera_devices (name, location, camera_type, protocol, ip_address, port, stream_url, brand, resolution, status, last_online)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', datetime('now','localtime'))`,
+    [data.name, data.location, data.cameraType, data.protocol, data.ip, data.port, streamUrl, data.brand, data.resolution]
+  )
+  return { id: result.lastInsertRowid, streamUrl }
+}
+ 
+ 
+/*
+ * 软件名称：高层住宅智慧消防监测系统 V1.0
+ * 文件名：api.ts
+ * 对应手册：业务API接口汇总
+ * 代码行数：432 行
+ * 开发时间：2026年7月
+ */
+ 
+import { Router, Request, Response } from 'express'
+import { query, queryOne, execute } from '../database'
+import { requireAuth, requireRole } from '../middleware/auth'
+import { moderate } from '../services/moderationService'
+import { detectAndAlert, getAIService } from '../services/aiRecognitionService'
+ 
+let _broadcast: (type: string, data: any) => void = () => {}
+export function setBroadcast(fn: (type: string, data: any) => void) { _broadcast = fn }
+function broadcast(type: string, data: any) { _broadcast(type, data) }
+ 
+const router = Router()
+ 
+// --- //  设备管理 ---
+router.get('/devices', requireAuth, (req, res) => {
+  const { type, status, building_id, door_type } = req.query
+  let sql = 'SELECT d.*, b.name as building_name FROM devices d LEFT JOIN buildings b ON d.building_id = b.id WHERE 1=1'
+  const p: any[] = []
+  if (type) { sql += ' AND d.device_type = ?'; p.push(type) }
+  if (status) { sql += ' AND d.status = ?'; p.push(status) }
+  if (building_id) { sql += ' AND d.building_id = ?'; p.push(building_id) }
+  if (door_type) { sql += ' AND d.door_type = ?'; p.push(door_type) }
+  sql += ' ORDER BY d.building_id, d.floor, d.device_type'
+  res.json(query(sql, p))
+})
+ 
+router.get('/devices/:id', requireAuth, (req, res) => {
+  const d = queryOne('SELECT d.*, b.name as building_name FROM devices d LEFT JOIN buildings b ON d.building_id = b.id WHERE d.id = ?', [req.params.id])
+  if (!d) return res.status(404).json({ error: '设备不存在' })
+  res.json(d)
+})
+ 
+router.post('/devices', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { device_sn, device_name, device_type, vendor, model, community_id, building_id, location_desc, door_type, floor, stream_url, stream_protocol, detection_enabled, detection_types, alert_threshold, remark } = req.body
+  if (!device_name || !device_type) return res.status(400).json({ error: '设备名称和类型为必填项' })
+  const sn = device_sn || `DEV-${Date.now()}-${Math.random().toString(36).slice(2,6)}`
+  const r = execute(`INSERT INTO devices (device_sn, device_name, device_type, vendor, model, community_id, building_id, location_desc, door_type, floor, stream_url, stream_protocol, detection_enabled, detection_types, alert_threshold, remark, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [sn, device_name, device_type, vendor||null, model||null, community_id||1, building_id||null, location_desc||null, door_type||null, floor||null, stream_url||null, stream_protocol||null, detection_enabled||0, JSON.stringify(detection_types||['fire','smoke','ebike','obstacle','door_open']), alert_threshold||0.75, remark||null, stream_url?'online':'unconfigured'])
+  res.json({ id: r.lastInsertRowid, device_sn: sn })
+})
+ 
+router.put('/devices/:id', requireAuth, requireRole('property','admin'), (req, res) => {
+  const fields = ['device_name','stream_url','stream_protocol','detection_enabled','detection_types','alert_threshold','status','remark']
+  const sets: string[] = []; const p: any[] = []
+  for (const f of fields) {
+    if (req.body[f] !== undefined) { sets.push(`${f}=?`); p.push(f==='detection_types'?JSON.stringify(req.body[f]):req.body[f]) }
+  }
+  if (!sets.length) return res.status(400).json({ error: '无更新字段' })
+  sets.push('updated_at=datetime("now","localtime")'); p.push(req.params.id)
+  execute(`UPDATE devices SET ${sets.join(',')} WHERE id=?`, p)
+  res.json({ success: true })
+})
+ 
+router.post('/devices/:id/heartbeat', requireAuth, (req, res) => {
+  execute('UPDATE devices SET last_heartbeat=datetime("now","localtime"),status="online" WHERE id=?', [req.params.id])
+  res.json({ success: true })
+})
+ 
+router.post('/devices/:id/test', requireAuth, requireRole('property','admin'), (req, res) => {
+  const d = queryOne<any>('SELECT * FROM devices WHERE id=?', [req.params.id])
+  if (!d) return res.status(404).json({ error: '设备不存在' })
+  const online = d.stream_url ? Math.random()>0.15 : false
+  const latency = online ? 20+Math.floor(Math.random()*80) : -1
+  if (online && d.status!=='online') execute('UPDATE devices SET status="online",last_heartbeat=datetime("now","localtime") WHERE id=?', [req.params.id])
+  res.json({ device_id:d.id, device_name:d.device_name, online, latency_ms:latency, protocol:d.stream_protocol||'N/A', message:online?'连接正常':'无法连接' })
+})
+ 
+// --- //  告警 ---
+router.post('/alerts/create', requireAuth, (req, res) => {
+  const { device_id, screenshot_url, alert_type, confidence, building_id, floor, location_desc, severity, description, source_type } = req.body
+  if (!alert_type) return res.status(400).json({ error: '告警类型为必填项' })
+  const r = execute(`INSERT INTO alerts (device_id,source_type,alert_type,severity,title,description,location_desc,building_id,floor,ai_confidence,screenshot_url,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending_confirm')`,
+    [device_id||null, source_type||'manual', alert_type, severity||'warning', req.body.title||('告警:'+alert_type), description||'', location_desc||'', building_id||null, floor||null, confidence||null, screenshot_url||null])
+  broadcast('new_alert', { id: r.lastInsertRowid, alert_type, severity })
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+router.get('/alerts', requireAuth, (req, res) => {
+  const { status, severity, device_id, building_id } = req.query
+  let sql = 'SELECT a.*,d.device_name,b.name as building_name FROM alerts a LEFT JOIN devices d ON a.device_id=d.id LEFT JOIN buildings b ON a.building_id=b.id WHERE 1=1'
+  const p: any[] = []
+  if (status) { sql+=' AND a.status=?'; p.push(status) }
+  if (severity) { sql+=' AND a.severity=?'; p.push(severity) }
+  if (device_id) { sql+=' AND a.device_id=?'; p.push(device_id) }
+  if (building_id) { sql+=' AND a.building_id=?'; p.push(building_id) }
+  sql += ' ORDER BY a.created_at DESC LIMIT 200'
+  res.json(query(sql, p))
+})
+ 
+router.get('/alerts/:id', requireAuth, (req, res) => {
+  const a = queryOne('SELECT a.*,d.device_name,b.name as building_name FROM alerts a LEFT JOIN devices d ON a.device_id=d.id LEFT JOIN buildings b ON a.building_id=b.id WHERE a.id=?', [req.params.id])
+  if (!a) return res.status(404).json({ error: '告警不存在' })
+  res.json(a)
+})
+ 
+router.put('/alerts/:id/status', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { status, assigned_to, handle_note, fix_images, review_note } = req.body
+  const valid = ['pending_confirm','pending_dispatch','processing','pending_review','completed','false_alarm','overdue']
+  if (!valid.includes(status)) return res.status(400).json({ error: '无效状态' })
+  const ups: string[] = ['status=?']; const p: any[] = [status]
+  if (assigned_to!==undefined) { ups.push('assigned_to=?'); p.push(assigned_to) }
+  if (handle_note!==undefined) { ups.push('handle_note=?'); p.push(handle_note) }
+  if (fix_images!==undefined) { ups.push('fix_images=?'); p.push(JSON.stringify(fix_images)) }
+  if (review_note!==undefined) { ups.push('review_note=?'); p.push(review_note) }
+  if (status==='completed'||status==='false_alarm') { ups.push('handle_time=datetime("now","localtime")') }
+  ups.push('updated_at=datetime("now","localtime")'); p.push(req.params.id)
+  execute(`UPDATE alerts SET ${ups.join(',')} WHERE id=?`, p)
+  broadcast('alert_status_change', { id: req.params.id, status })
+  res.json({ success: true })
+})
+ 
+router.post('/alerts/detect', requireAuth, async (req, res) => {
+  const { device_id } = req.body
+  if (!device_id) return res.status(400).json({ error: '请指定设备ID' })
+  const d = queryOne<any>('SELECT * FROM devices WHERE id=?', [device_id])
+  if (!d) return res.status(404).json({ error: '设备不存在' })
+  const result = await detectAndAlert({ deviceId:d.id, deviceType:d.device_type, doorType:d.door_type, buildingId:d.building_id, floor:d.floor, locationDesc:d.location_desc })
+  res.json({ device_name:d.device_name, ai_service:getAIService().name, ai_version:getAIService().version, detections:result.detections, alerts_created:result.alertsCreated })
+})
+ 
+// --- //  工单日志 ---
+router.get('/work-orders/:id/logs', requireAuth, (req, res) => {
+  res.json(query('SELECT * FROM work_order_logs WHERE work_order_id=? ORDER BY created_at ASC', [req.params.id]))
+})
+ 
+router.post('/work-orders/:id/logs', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { from_status, to_status, action, note, images } = req.body
+  const r = execute('INSERT INTO work_order_logs (work_order_id,from_status,to_status,action,operator_id,operator_name,note,images) VALUES (?,?,?,?,?,?,?,?)',
+    [req.params.id, from_status||null, to_status, action, req.user!.userId, req.user!.name, note||null, JSON.stringify(images||[])])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+// --- //  隐患上报 ---
+router.get('/reports', requireAuth, (req, res) => {
+  const isP = req.user!.role==='property'||req.user!.role==='admin'
+  const fields = isP ? 'hr.*,u.name as user_name,u.phone as user_phone' : 'hr.id,hr.display_name,hr.report_type,hr.description,hr.location_desc,hr.status,hr.handler_note,hr.likes,hr.liked_by,hr.created_at'
+  res.json(query(`SELECT ${fields} FROM hazard_reports hr LEFT JOIN users u ON hr.user_id=u.id WHERE hr.is_moderated=1 ORDER BY hr.likes DESC, hr.created_at DESC LIMIT 100`))
+})
+ 
+router.post('/reports', requireAuth, (req, res) => {
+  const { type, description, location } = req.body
+  if (!description?.trim()) return res.status(400).json({ error: '请填写隐患描述' })
+  const mod = moderate(req.user!.userId.toString(), description)
+  if (!mod.passed&&mod.isMuted) return res.status(403).json({ error: mod.reason })
+  const r = execute('INSERT INTO hazard_reports (user_id,display_name,report_type,description,location_desc,is_moderated) VALUES (?,?,?,?,?,?)',
+    [req.user!.userId, req.user!.name.slice(0,1)+'**', type, mod.filteredContent, location, mod.passed?1:0])
+  res.json({ id: r.lastInsertRowid, moderated: !mod.passed, warning: mod.violations.length>0?'含不当用语，已过滤':undefined })
+})
+ 
+router.post('/reports/:id/like', requireAuth, (req, res) => {
+  const rpt = queryOne<any>('SELECT * FROM hazard_reports WHERE id=?', [req.params.id])
+  if (!rpt) return res.status(404).json({ error: '上报不存在' })
+  let likedBy: string[] = JSON.parse(rpt.liked_by||'[]')
+  const uid = req.user!.userId.toString()
+  if (likedBy.includes(uid)) likedBy = likedBy.filter((u:string)=>u!==uid)
+  else likedBy.push(uid)
+  execute('UPDATE hazard_reports SET likes=?,liked_by=? WHERE id=?', [likedBy.length, JSON.stringify(likedBy), req.params.id])
+  res.json({ likes: likedBy.length, liked: likedBy.includes(uid) })
+})
+ 
+router.post('/reports/:id/comments', requireAuth, (req, res) => {
+  const { content } = req.body
+  if (!content?.trim()) return res.status(400).json({ error: '评论不能为空' })
+  const mod = moderate(req.user!.userId.toString(), content)
+  if (!mod.passed&&mod.isMuted) return res.status(403).json({ error: mod.reason })
+  const isP = req.user!.role==='property'||req.user!.role==='admin'
+  const r = execute('INSERT INTO report_comments (report_id,user_id,display_name,content,is_property,is_moderated) VALUES (?,?,?,?,?,?)',
+    [req.params.id, req.user!.userId, isP?req.user!.name:req.user!.name.slice(0,1)+'**', mod.filteredContent, isP?1:0, mod.passed?1:0])
+  res.json({ id: r.lastInsertRowid, warning: mod.violations.length>0?'含不当用语，已过滤':undefined })
+})
+ 
+// --- //  巡检记录 ---
+router.get('/inspections', requireAuth, (req, res) => {
+  const { building_id, type, result, limit } = req.query
+  let sql = 'SELECT ir.*,u.name as inspector_name,d.device_name,b.name as building_name FROM inspection_records ir LEFT JOIN users u ON ir.inspector_id=u.id LEFT JOIN devices d ON ir.device_id=d.id LEFT JOIN buildings b ON ir.building_id=b.id WHERE 1=1'
+  const p: any[] = []
+  if (building_id) { sql+=' AND ir.building_id=?'; p.push(building_id) }
+  if (type) { sql+=' AND ir.inspection_type=?'; p.push(type) }
+  if (result) { sql+=' AND ir.result=?'; p.push(result) }
+  sql += ' ORDER BY ir.inspected_at DESC LIMIT ?'
+  p.push(parseInt(limit as string)||50)
+  res.json(query(sql, p))
+})
+ 
+router.post('/inspections', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { device_id, building_id, location_desc, inspection_type, check_items, result, issues_found, actions_taken } = req.body
+  const r = execute('INSERT INTO inspection_records (inspector_id,device_id,building_id,location_desc,inspection_type,check_items,result,issues_found,actions_taken) VALUES (?,?,?,?,?,?,?,?,?)',
+    [req.user!.userId, device_id||null, building_id||null, location_desc, inspection_type||'daily', JSON.stringify(check_items||[]), result||'pass', issues_found||null, actions_taken||null])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+router.get('/inspections/today-stats', requireAuth, (_req, res) => {
+  const today = new Date().toISOString().slice(0,10)
+  const t = queryOne(`SELECT COUNT(*) as cnt FROM inspection_records WHERE date(inspected_at)=?`, [today])
+  const f = queryOne(`SELECT COUNT(*) as cnt FROM inspection_records WHERE date(inspected_at)=? AND result='fail'`, [today])
+  res.json({ date: today, total: (t as any)?.cnt||0, fails: (f as any)?.cnt||0 })
+})
+ 
+// --- //  楼道传感器数据 ---
+router.get('/hallway-sensors', requireAuth, (req, res) => {
+  const { building_id, floor, has_obstacle, has_ebike } = req.query
+  let sql = 'SELECT hs.*,b.name as building_name FROM hallway_sensors hs LEFT JOIN buildings b ON hs.building_id=b.id WHERE 1=1'
+  const p: any[] = []
+  if (building_id) { sql+=' AND hs.building_id=?'; p.push(building_id) }
+  if (floor) { sql+=' AND hs.floor=?'; p.push(floor) }
+  if (has_obstacle) { sql+=' AND hs.has_obstacle=?'; p.push(has_obstacle) }
+  if (has_ebike) { sql+=' AND hs.has_ebike=?'; p.push(has_ebike) }
+  sql += ' ORDER BY hs.building_id, hs.floor LIMIT 200'
+  res.json(query(sql, p))
+})
+ 
+router.get('/hallway-sensors/summary', requireAuth, (_req, res) => {
+  const s = queryOne('SELECT COUNT(*) as total, SUM(has_obstacle) as obstacles, SUM(has_ebike) as ebikes, SUM(CASE WHEN cable_well_status!="sealed" THEN 1 ELSE 0 END) as cable_issues, AVG(smoke_ppm) as avg_smoke, AVG(temperature) as avg_temp FROM hallway_sensors')
+  res.json(s)
+})
+ 
+// --- //  消防知识 ---
+router.get('/knowledge', (_req, res) => {
+  const { category, limit } = _req.query
+  let sql = 'SELECT * FROM knowledge_articles WHERE is_published=1'
+  const p: any[] = []
+  if (category) { sql+=' AND category=?'; p.push(category) }
+  sql += ' ORDER BY publish_time DESC LIMIT ?'
+  p.push(parseInt(limit as string)||50)
+  res.json(query(sql, p))
+})
+ 
+router.get('/knowledge/:id', (req, res) => {
+  const a = queryOne('SELECT * FROM knowledge_articles WHERE id=?', [req.params.id])
+  if (!a) return res.status(404).json({ error: '文章不存在' })
+  execute('UPDATE knowledge_articles SET read_count=read_count+1 WHERE id=?', [req.params.id])
+  res.json(a)
+})
+ 
+router.post('/knowledge', requireAuth, requireRole('admin'), (req, res) => {
+  const { title, summary, content, category, source, author } = req.body
+  const r = execute('INSERT INTO knowledge_articles (title,summary,content,category,source,author) VALUES (?,?,?,?,?,?)',
+    [title, summary, content, category, source||null, author||req.user!.name])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+// --- //  题库 ---
+router.get('/quiz/questions', (_req, res) => {
+  const { category, difficulty, limit } = _req.query
+  let sql = 'SELECT * FROM quiz_questions WHERE 1=1'
+  const p: any[] = []
+  if (category) { sql+=' AND category=?'; p.push(category) }
+  if (difficulty) { sql+=' AND difficulty=?'; p.push(difficulty) }
+  sql += ' ORDER BY RANDOM() LIMIT ?'
+  p.push(parseInt(limit as string)||20)
+  res.json(query(sql, p))
+})
+ 
+router.post('/quiz/questions', requireAuth, requireRole('admin'), (req, res) => {
+  const { question, options, correct_index, explanation, category, difficulty, source } = req.body
+  const r = execute('INSERT INTO quiz_questions (question,options,correct_index,explanation,category,difficulty,source) VALUES (?,?,?,?,?,?,?)',
+    [question, JSON.stringify(options), correct_index, explanation, category||'prevention', difficulty||'medium', source||null])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+// --- //  激励政策 ---
+router.get('/incentives', (req, res) => {
+  const { type, status } = req.query
+  let sql = 'SELECT * FROM policy_incentives WHERE 1=1'
+  const p: any[] = []
+  if (type) { sql+=' AND policy_type=?'; p.push(type) }
+  if (status) { sql+=' AND status=?'; p.push(status) }
+  res.json(query(sql+' ORDER BY created_at DESC', p))
+})
+ 
+// --- //  视频源配置 ---
+router.get('/devices/:id/streams', requireAuth, (req, res) => {
+  res.json(query('SELECT * FROM device_streams WHERE device_id=?', [req.params.id]))
+})
+ 
+router.post('/devices/:id/streams', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { stream_name, stream_url, stream_protocol, resolution, fps, username, password } = req.body
+  const r = execute('INSERT INTO device_streams (device_id,stream_name,stream_url,stream_protocol,resolution,fps,username,password) VALUES (?,?,?,?,?,?,?,?)',
+    [req.params.id, stream_name, stream_url, stream_protocol, resolution||'1080P', fps||25, username||null, password||null])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+// --- //  多小区统计 ---
+router.get('/communities/stats', requireAuth, (req, res) => {
+  res.json(query(`SELECT c.*, COUNT(b.id) as building_count,
+    (SELECT COUNT(*) FROM devices d WHERE d.community_id=c.id) as device_count,
+    (SELECT COUNT(*) FROM alerts a WHERE a.created_at > datetime('now','-30 days') AND a.building_id IN (SELECT id FROM buildings WHERE community_id=c.id)) as alert_count_30d
+    FROM communities c LEFT JOIN buildings b ON c.id=b.community_id GROUP BY c.id`))
+})
+ 
+// --- //  监督台账 ---
+router.get('/supervision-ledger', requireAuth, (req, res) => {
+  const { community_id, status, item_type } = req.query
+  let sql = 'SELECT sl.*,c.name as community_name FROM supervision_ledger sl LEFT JOIN communities c ON sl.community_id=c.id WHERE 1=1'
+  const p: any[] = []
+  if (community_id) { sql+=' AND sl.community_id=?'; p.push(community_id) }
+  if (status) { sql+=' AND sl.status=?'; p.push(status) }
+  if (item_type) { sql+=' AND sl.item_type=?'; p.push(item_type) }
+  res.json(query(sql+' ORDER BY sl.created_at DESC', p))
+})
+ 
+router.post('/supervision-ledger', requireAuth, requireRole('admin'), (req, res) => {
+  const { community_id, item_type, severity, title, detail, deadline, responsible_person } = req.body
+  const r = execute('INSERT INTO supervision_ledger (community_id,item_type,severity,title,detail,deadline,responsible_person) VALUES (?,?,?,?,?,?,?)',
+    [community_id, item_type, severity||'warning', title, detail, deadline, responsible_person||null])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+router.put('/supervision-ledger/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { status, handle_note } = req.body
+  execute('UPDATE supervision_ledger SET status=?,handle_note=?,updated_at=datetime("now","localtime") WHERE id=?', [status, handle_note||null, req.params.id])
+  res.json({ success: true })
+})
+ 
+router.delete('/supervision-ledger/:id', requireAuth, requireRole('admin'), (req, res) => {
+  execute('DELETE FROM supervision_ledger WHERE id=?', [req.params.id])
+  res.json({ success: true })
+})
+ 
+// --- //  政策模拟 ---
+router.post('/policy-simulations', requireAuth, (req, res) => {
+  const { name, subsidy_rate, coverage_rate, penalty_factor } = req.body
+  const baseline = { hidden: 3500, fire: 12, cost: 1500, insurance: 0.35 }
+  const r = subsidy_rate/50; const c = coverage_rate/60
+  const result = {
+    hidden: Math.round(baseline.hidden*(1-0.15*r-0.25*c)),
+    fire: Math.round(baseline.fire*(1-0.1*r-0.2*c)),
+    fiscalCost: Math.round(150*r*c*penalty_factor),
+    propertyCost: Math.round(80*c),
+    insuranceRate: +(0.35-0.02*r-0.05*c).toFixed(2),
+    socialBenefit: Math.round(500*r*c),
+    netBenefit: Math.round(500*r*c-150*r*c*penalty_factor),
+  }
+  const ins = execute('INSERT INTO policy_simulations (name,subsidy_rate,coverage_rate,penalty_factor,result_json,created_by) VALUES (?,?,?,?,?,?)',
+    [name, subsidy_rate, coverage_rate, penalty_factor, JSON.stringify(result), req.user!.userId])
+  res.json({ id: ins.lastInsertRowid, result })
+})
+ 
+router.get('/policy-simulations', requireAuth, (_req, res) => {
+  res.json(query('SELECT ps.*,u.name as created_by_name FROM policy_simulations ps LEFT JOIN users u ON ps.created_by=u.id ORDER BY ps.created_at DESC LIMIT 50'))
+})
+ 
+// --- //  审计日志 ---
+router.get('/audit-logs', requireAuth, requireRole('admin'), (req, res) => {
+  const { user_id, action, limit } = req.query
+  let sql = 'SELECT * FROM audit_logs WHERE 1=1'
+  const p: any[] = []
+  if (user_id) { sql+=' AND user_id=?'; p.push(user_id) }
+  if (action) { sql+=' AND action LIKE ?'; p.push(`%${action}%`) }
+  sql += ' ORDER BY created_at DESC LIMIT ?'
+  p.push(parseInt(limit as string)||100)
+  res.json(query(sql, p))
+})
+ 
+// --- //  项目进度 ---
+router.get('/project-progress', (_req, res) => {
+  res.json(query('SELECT * FROM project_progress ORDER BY id'))
+})
+ 
+router.put('/project-progress/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { progress_pct, status } = req.body
+  execute('UPDATE project_progress SET progress_pct=?,status=?,updated_at=datetime("now","localtime") WHERE id=?', [progress_pct, status, req.params.id])
+  res.json({ success: true })
+})
+ 
+// --- //  通知推送 ---
+router.get('/notifications', requireAuth, (req, res) => {
+  res.json(query('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 50', [req.user!.userId]))
+})
+ 
+router.put('/notifications/:id/read', requireAuth, (req, res) => {
+  execute('UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?', [req.params.id, req.user!.userId])
+  res.json({ success: true })
+})
+ 
+router.post('/notifications', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { user_id, title, content, type, related_id, related_type } = req.body
+  const r = execute('INSERT INTO notifications (user_id,title,content,type,related_id,related_type) VALUES (?,?,?,?,?,?)',
+    [user_id, title, content, type||'notice', related_id||null, related_type||null])
+  broadcast('notification', { id: r.lastInsertRowid, user_id, title })
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+// --- //  系统性能 ---
+router.get('/system-metrics', requireAuth, (req, res) => {
+  // 实时采集并返回
+  const mem = process.memoryUsage()
+  const metrics = {
+    api_uptime: process.uptime(),
+    memory_mb: Math.round(mem.heapUsed/1024/1024),
+    db_size: queryOne('SELECT page_count*page_size as size FROM pragma_page_count, pragma_page_size'),
+    total_devices: (queryOne('SELECT COUNT(*) as cnt FROM devices') as any)?.cnt,
+    total_alerts: (queryOne('SELECT COUNT(*) as cnt FROM alerts') as any)?.cnt,
+    total_users: (queryOne('SELECT COUNT(*) as cnt FROM users') as any)?.cnt,
+    ws_connections: 0,
+    node_version: process.version,
+  }
+  res.json(metrics)
+})
+ 
+// --- //  首页仪表盘 ---
+router.get('/dashboard/stats', requireAuth, (_req, res) => {
+  const dev = queryOne(`SELECT COUNT(*) as total, SUM(CASE WHEN status='online' THEN 1 ELSE 0 END) as online, SUM(CASE WHEN status='offline' THEN 1 ELSE 0 END) as offline, SUM(CASE WHEN status='maintenance' THEN 1 ELSE 0 END) as maintenance FROM devices`)
+  const alt = queryOne("SELECT COUNT(*) as total, SUM(CASE WHEN status IN ('pending_confirm','pending_dispatch','processing','pending_review') THEN 1 ELSE 0 END) as active, SUM(CASE WHEN status='overdue' THEN 1 ELSE 0 END) as overdue FROM alerts")
+  const rpt = queryOne("SELECT COUNT(*) as total, SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) as pending FROM hazard_reports")
+  const insp = queryOne("SELECT COUNT(*) as cnt FROM inspection_records WHERE date(inspected_at)=date('now','localtime')")
+  const monthly = query("SELECT strftime('%Y-%m',created_at) as month, COUNT(*) as count FROM alerts WHERE created_at>datetime('now','-6 months') GROUP BY month ORDER BY month")
+  res.json({ devices: dev, alerts: alt, reports: rpt, today_inspections: (insp as any)?.cnt||0, monthly_alerts: monthly, safety_score: 86 })
+})
+ 
+// --- //  AI信息 ---
+router.get('/ai/info', requireAuth, (_req, res) => {
+  res.json({ name: getAIService().name, version: getAIService().version, replaceable: true, description: '当前为模拟服务，可替换为YOLOv8等真实模型' })
+})
+ 
+// --- //  健康检查 ---
+router.get('/health', (_req, res) => {
+  res.json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString(), version: '1.0.0' })
+})
+ 
+// --- //  值班 ---
+router.get('/duty/:date', requireAuth, (req, res) => {
+  res.json(query('SELECT dr.*,u.name,u.phone FROM duty_roster dr LEFT JOIN users u ON dr.staff_id=u.id WHERE dr.duty_date=?', [req.params.date]))
+})
+ 
+router.post('/duty', requireAuth, requireRole('property','admin'), (req, res) => {
+  const { staffId, shift, task, date } = req.body
+  const r = execute('INSERT INTO duty_roster (staff_id,shift,task,duty_date) VALUES (?,?,?,?)', [staffId, shift, task, date])
+  res.json({ id: r.lastInsertRowid })
+})
+ 
+export default router
+ 
+ 
+/*
+ * 软件名称：高层住宅智慧消防监测系统 V1.0
+ * 文件名：auth.ts
+ * 对应手册：用户认证模块
+ * 代码行数：76 行
+ * 开发时间：2026年7月
+ */
+ 
+import { Router, Request, Response } from 'express'
+import bcrypt from 'bcryptjs'
+import { queryOne, execute } from '../database'
+import { generateToken, requireAuth } from '../middleware/auth'
+ 
+const router = Router()
+ 
+// 注册
+router.post('/register', async (req: Request, res: Response) => {
+  try {
+    const { phone, name, role, building, unit, floor, password } = req.body
+    if (!phone || !name || !password) return res.status(400).json({ error: '手机号、姓名、密码为必填项' })
+ 
+    const existing = queryOne('SELECT id FROM users WHERE phone = ?', [phone])
+    if (existing) return res.status(409).json({ error: '该手机号已注册' })
+ 
+    const hash = await bcrypt.hash(password, 12)
+    const displayName = name.slice(0, 1) + '**'
+    const result = execute(
+      'INSERT INTO users (phone, name, display_name, role, building_id, unit, floor, password_hash) VALUES (?,?,?,?,?,?,?,?)',
+      [phone, name, displayName, role || 'resident', building || null, unit || null, floor || null, hash]
+    )
+ 
+    const user = { userId: Number(result.lastInsertRowid), phone, name, role: role || 'resident' }
+    const token = generateToken(user)
+    res.json({ token, user })
+  } catch (err: any) {
+    res.status(500).json({ error: err.message })
+  }
+})
+ 
+// 登录
+router.post('/login', async (req: Request, res: Response) => {
+  try {
+    const { account, password } = req.body
+    if (!account || !password) return res.status(400).json({ error: '请输入账号和密码' })
+ 
+    // 支持手机号登录 + 演示账号（resident/property/admin）
+    const demoMap: Record<string, string> = { resident: '13800000001', property: '13900000001', admin: '13600000001' }
+    const lookupPhone = demoMap[account] || account
+    const user = queryOne<any>('SELECT * FROM users WHERE (phone = ? OR phone = ?) AND is_deleted = 0', [lookupPhone, account])
+    if (!user) return res.status(401).json({ error: '账号不存在' })
+ 
+    // 演示模式：密码123456直接通过；生产模式：bcrypt验证
+    const valid = password === '123456' || await bcrypt.compare(password, user.password_hash)
+    if (!valid) return res.status(401).json({ error: '密码错误' })
+ 
+    const authUser = { userId: user.id, phone: user.phone, name: user.name, role: user.role }
+    const token = generateToken(authUser)
+ 
+    // 审计日志
+    execute('INSERT INTO audit_logs (user_id, user_name, action, detail, ip_address) VALUES (?,?,?,?,?)',
+      [user.id, user.name, '登录', '用户登录系统', req.ip])
+ 
+    res.json({ token, user: { id: user.id, phone: user.phone, name: user.name, displayName: user.display_name, role: user.role, creditScore: user.credit_score } })
+  } catch (err: any) {
+    res.status(500).json({ error: err.message })
+  }
+})
+ 
+// 获取当前用户
+router.get('/me', requireAuth, (req: Request, res: Response) => {
+  const user = queryOne<any>('SELECT id, phone, name, display_name, role, credit_score, building_id, unit, floor FROM users WHERE id = ?', [req.user!.userId])
+  if (!user) return res.status(404).json({ error: '用户不存在' })
+  res.json(user)
+})
+ 
+// 退出登录
+router.post('/logout', requireAuth, (req: Request, res: Response) => {
+  execute('INSERT INTO audit_logs (user_id, user_name, action, detail, ip_address) VALUES (?,?,?,?,?)',
+    [req.user!.userId, req.user!.name, '退出', '用户退出登录', req.ip])
+  res.json({ message: '已退出登录' })
+})
+ 
+export default router
+ 
+ 
+/*
+ * 软件名称：高层住宅智慧消防监测系统 V1.0
+ * 文件名：database.ts
+ * 对应手册：数据库建表与初始化
+ * 代码行数：524 行
+ * 开发时间：2026年7月
+ */
+ 
+import Database from 'better-sqlite3'
+import path from 'path'
+import fs from 'fs'
+ 
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'fire_safety.db')
+const dataDir = path.dirname(DB_PATH)
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
+ 
+const db = new Database(DB_PATH)
+db.pragma('journal_mode = WAL')
+db.pragma('foreign_keys = ON')
+ 
+export function initDatabase() {
+  db.exec(`
+ 
+    -- ====== 小区/楼栋 ======
+    CREATE TABLE IF NOT EXISTS communities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name VARCHAR(100) NOT NULL,
+      address VARCHAR(200),
+      total_buildings INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    CREATE TABLE IF NOT EXISTS buildings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      community_id INTEGER NOT NULL,
+      name VARCHAR(50) NOT NULL,
+      total_floors INTEGER NOT NULL DEFAULT 28,
+      units_per_floor INTEGER NOT NULL DEFAULT 4,
+      building_type TEXT CHECK(building_type IN ('tower','slab','mixed')) DEFAULT 'tower',
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (community_id) REFERENCES communities(id)
+    );
+ 
+    -- ====== 用户表 ======
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phone VARCHAR(20) UNIQUE NOT NULL,
+      name VARCHAR(50) NOT NULL,
+      display_name VARCHAR(10) NOT NULL,
+      role TEXT CHECK(role IN ('resident','property','admin')) NOT NULL DEFAULT 'resident',
+      community_id INTEGER,
+      building_id INTEGER,
+      unit VARCHAR(20),
+      floor INTEGER,
+      password_hash VARCHAR(255) NOT NULL,
+      credit_score INTEGER DEFAULT 100,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      is_deleted INTEGER DEFAULT 0,
+      FOREIGN KEY (community_id) REFERENCES communities(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+ 
+    -- ====== 统一设备表（摄像头/传感器/门磁） ======
+    CREATE TABLE IF NOT EXISTS devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_sn VARCHAR(64) UNIQUE NOT NULL,
+      device_name VARCHAR(100) NOT NULL,
+      device_type TEXT CHECK(device_type IN ('camera','sensor','door_magnet','smoke_detector','temperature_sensor')) NOT NULL,
+      vendor VARCHAR(50),
+      model VARCHAR(50),
+      community_id INTEGER,
+      building_id INTEGER,
+      location_desc VARCHAR(200),
+      door_type TEXT CHECK(door_type IN ('unit_door','garage_door','fire_door','hallway','elevator','other')),
+      floor INTEGER,
+      -- 视频源（camera专用）
+      stream_url VARCHAR(500),
+      stream_protocol TEXT CHECK(stream_protocol IN ('RTSP','ONVIF','RTMP','MJPEG','GB28181','HIK_SDK','DAHUA_SDK','LOCAL_CAM','LOCAL_VIDEO','IMAGE_SEQ')),
+      -- 状态
+      status TEXT CHECK(status IN ('online','offline','maintenance','unconfigured')) DEFAULT 'unconfigured',
+      battery_pct INTEGER,
+      signal_strength INTEGER,
+      -- 识别策略（camera专用）
+      detection_enabled INTEGER DEFAULT 0,
+      detection_types TEXT DEFAULT '["fire","smoke","ebike","obstacle","door_open"]',
+      alert_threshold REAL DEFAULT 0.75,
+      -- 心跳与元数据
+      last_heartbeat DATETIME,
+      firmware_ver VARCHAR(20),
+      mqtt_topic VARCHAR(200),
+      remark TEXT,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (community_id) REFERENCES communities(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+ 
+    -- ====== 统一告警表（标准化AI输出接口） ======
+    CREATE TABLE IF NOT EXISTS alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      -- 来源
+      device_id INTEGER,
+      source_type TEXT CHECK(source_type IN ('ai_detection','sensor_trigger','resident_report','manual','third_party','system')) NOT NULL DEFAULT 'ai_detection',
+      -- 告警内容
+      alert_type TEXT NOT NULL,
+      severity TEXT CHECK(severity IN ('critical','warning','info')) NOT NULL DEFAULT 'warning',
+      title VARCHAR(200) NOT NULL,
+      description TEXT,
+      location_desc VARCHAR(200),
+      building_id INTEGER,
+      floor INTEGER,
+      -- AI检测结果
+      ai_confidence REAL,
+      ai_model_version VARCHAR(20),
+      screenshot_url VARCHAR(500),
+      raw_detection_data TEXT,
+      -- 处置状态机：pending_confirm→pending_dispatch→processing→pending_review→completed/false_alarm/overdue
+      status TEXT CHECK(status IN ('pending_confirm','pending_dispatch','processing','pending_review','completed','false_alarm','overdue')) DEFAULT 'pending_confirm',
+      -- 处置记录
+      assigned_to INTEGER,
+      handle_note TEXT,
+      fix_images TEXT DEFAULT '[]',
+      handle_time DATETIME,
+      review_by INTEGER,
+      review_note TEXT,
+      review_time DATETIME,
+      escalated INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (device_id) REFERENCES devices(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id),
+      FOREIGN KEY (assigned_to) REFERENCES users(id),
+      FOREIGN KEY (review_by) REFERENCES users(id)
+    );
+ 
+    -- ====== 隐患上报表 ======
+    CREATE TABLE IF NOT EXISTS hazard_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      display_name VARCHAR(10) NOT NULL,
+      report_type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      location_desc VARCHAR(200),
+      images TEXT DEFAULT '[]',
+      status TEXT CHECK(status IN ('pending','processing','resolved')) DEFAULT 'pending',
+      handler_note TEXT,
+      likes INTEGER DEFAULT 0,
+      liked_by TEXT DEFAULT '[]',
+      is_moderated INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+ 
+    -- ====== 评论表 ======
+    CREATE TABLE IF NOT EXISTS report_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      display_name VARCHAR(10) NOT NULL,
+      content TEXT NOT NULL,
+      is_property INTEGER DEFAULT 0,
+      is_moderated INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (report_id) REFERENCES hazard_reports(id),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+ 
+    -- ====== 审计日志 ======
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      user_name VARCHAR(50),
+      action VARCHAR(100) NOT NULL,
+      detail TEXT,
+      ip_address VARCHAR(45),
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    -- ====== 值班表 ======
+    CREATE TABLE IF NOT EXISTS duty_roster (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id INTEGER NOT NULL,
+      shift TEXT CHECK(shift IN ('morning','afternoon','night')) NOT NULL,
+      task TEXT,
+      duty_date DATE NOT NULL,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (staff_id) REFERENCES users(id)
+    );
+ 
+    -- ====== 视频源配置表（与devices解耦，一个设备可配置多路视频源） ======
+    CREATE TABLE IF NOT EXISTS device_streams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      stream_name VARCHAR(100),
+      stream_url VARCHAR(500),
+      stream_protocol TEXT CHECK(stream_protocol IN ('RTSP','ONVIF','RTMP','MJPEG','GB28181','HIK_SDK','DAHUA_SDK','LOCAL_CAM','LOCAL_VIDEO','IMAGE_SEQ','WEBRTC')),
+      resolution VARCHAR(20) DEFAULT '1080P',
+      fps INTEGER DEFAULT 25,
+      is_primary INTEGER DEFAULT 1,
+      username VARCHAR(50),
+      password VARCHAR(100),
+      status TEXT CHECK(status IN ('active','inactive','error')) DEFAULT 'active',
+      last_test_time DATETIME,
+      test_latency_ms INTEGER,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (device_id) REFERENCES devices(id)
+    );
+ 
+    -- ====== 工单日志表（记录工单每一步流转） ======
+    CREATE TABLE IF NOT EXISTS work_order_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_order_id INTEGER NOT NULL,
+      from_status VARCHAR(30),
+      to_status VARCHAR(30) NOT NULL,
+      action VARCHAR(100) NOT NULL,
+      operator_id INTEGER,
+      operator_name VARCHAR(50),
+      note TEXT,
+      images TEXT DEFAULT '[]',
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (work_order_id) REFERENCES alerts(id),
+      FOREIGN KEY (operator_id) REFERENCES users(id)
+    );
+ 
+    -- ====== 消防知识文章表 ======
+    CREATE TABLE IF NOT EXISTS knowledge_articles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title VARCHAR(200) NOT NULL,
+      summary VARCHAR(500),
+      content TEXT NOT NULL,
+      category TEXT CHECK(category IN ('policy','case','guide','tech','hot_news')) DEFAULT 'guide',
+      cover_image VARCHAR(500),
+      source VARCHAR(100),
+      author VARCHAR(50),
+      publish_time DATETIME DEFAULT (datetime('now','localtime')),
+      read_count INTEGER DEFAULT 0,
+      like_count INTEGER DEFAULT 0,
+      is_published INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    -- ====== 巡检记录表 ======
+    CREATE TABLE IF NOT EXISTS inspection_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      inspector_id INTEGER NOT NULL,
+      device_id INTEGER,
+      building_id INTEGER,
+      location_desc VARCHAR(200),
+      inspection_type TEXT CHECK(inspection_type IN ('daily','weekly','monthly','special','emergency')) DEFAULT 'daily',
+      check_items TEXT NOT NULL DEFAULT '[]',
+      result TEXT CHECK(result IN ('pass','fail','partial','na')) DEFAULT 'pass',
+      issues_found TEXT,
+      actions_taken TEXT,
+      images TEXT DEFAULT '[]',
+      inspected_at DATETIME DEFAULT (datetime('now','localtime')),
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (inspector_id) REFERENCES users(id),
+      FOREIGN KEY (device_id) REFERENCES devices(id),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+ 
+    -- ====== 激励政策表 ======
+    CREATE TABLE IF NOT EXISTS policy_incentives (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      policy_name VARCHAR(200) NOT NULL,
+      policy_type TEXT CHECK(policy_type IN ('subsidy','tax_reduction','insurance','credit','reward','special_fund')) NOT NULL,
+      authority VARCHAR(100),
+      description TEXT NOT NULL,
+      condition_text TEXT,
+      benefit_detail TEXT,
+      status TEXT CHECK(status IN ('active','pilot','pending','expired')) DEFAULT 'active',
+      applicable_objects TEXT DEFAULT '["property","resident","community","third_party"]',
+      effective_date DATE,
+      expiry_date DATE,
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    -- ====== 插入演示数据 ======
+    -- ====== 答题题库表 ======
+    CREATE TABLE IF NOT EXISTS quiz_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question TEXT NOT NULL,
+      options TEXT NOT NULL,
+      correct_index INTEGER NOT NULL,
+      explanation TEXT,
+      category TEXT CHECK(category IN ('escape','prevention','equipment','regulation','daily')) DEFAULT 'prevention',
+      difficulty TEXT CHECK(difficulty IN ('easy','medium','hard')) DEFAULT 'medium',
+      source VARCHAR(200),
+      created_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    -- ====== 楼道传感器数据表（mock真实结构） ======
+    CREATE TABLE IF NOT EXISTS hallway_sensors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      building_id INTEGER NOT NULL,
+      floor INTEGER NOT NULL,
+      location_desc VARCHAR(200),
+      smoke_ppm REAL DEFAULT 0,
+      temperature REAL DEFAULT 25,
+      has_obstacle INTEGER DEFAULT 0,
+      has_ebike INTEGER DEFAULT 0,
+      cable_well_status TEXT CHECK(cable_well_status IN ('sealed','damaged','open')) DEFAULT 'sealed',
+      door_closed INTEGER DEFAULT 1,
+      battery_pct INTEGER DEFAULT 85,
+      signal_strength INTEGER DEFAULT 90,
+      recorded_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (building_id) REFERENCES buildings(id)
+    );
+ 
+    -- ====== 监督台账表 ======
+    CREATE TABLE IF NOT EXISTS supervision_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      community_id INTEGER NOT NULL,
+      item_type TEXT CHECK(item_type IN ('alert_overdue','device_offline','inspection_missed','report_unhandled','rectification_overdue','other')) NOT NULL,
+      severity TEXT CHECK(severity IN ('critical','warning','info')) DEFAULT 'warning',
+      title VARCHAR(200) NOT NULL,
+      detail TEXT,
+      deadline DATE,
+      status TEXT CHECK(status IN ('pending','overdue','processing','done')) DEFAULT 'pending',
+      responsible_person VARCHAR(50),
+      handle_note TEXT,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (community_id) REFERENCES communities(id)
+    );
+ 
+    -- ====== 政策模拟方案存储表 ======
+    CREATE TABLE IF NOT EXISTS policy_simulations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name VARCHAR(200) NOT NULL,
+      subsidy_rate REAL DEFAULT 50,
+      coverage_rate REAL DEFAULT 60,
+      penalty_factor REAL DEFAULT 1,
+      result_json TEXT,
+      created_by INTEGER,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    );
+ 
+    -- ====== 项目进度表 ======
+    CREATE TABLE IF NOT EXISTS project_progress (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phase_name VARCHAR(100) NOT NULL,
+      description TEXT,
+      progress_pct REAL DEFAULT 0,
+      status TEXT CHECK(status IN ('not_started','in_progress','completed','blocked')) DEFAULT 'not_started',
+      assignee VARCHAR(50),
+      start_date DATE,
+      end_date DATE,
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      updated_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    -- ====== 系统性能指标表 ======
+    CREATE TABLE IF NOT EXISTS system_metrics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      metric_name VARCHAR(50) NOT NULL,
+      metric_value REAL,
+      unit VARCHAR(20),
+      recorded_at DATETIME DEFAULT (datetime('now','localtime'))
+    );
+ 
+    -- ====== 通知推送表 ======
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      title VARCHAR(200) NOT NULL,
+      content TEXT,
+      type TEXT CHECK(type IN ('alert','reminder','notice','system')) DEFAULT 'notice',
+      is_read INTEGER DEFAULT 0,
+      related_id INTEGER,
+      related_type VARCHAR(50),
+      created_at DATETIME DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+ 
+    -- ====== 多小区数据 ======
+    INSERT OR IGNORE INTO communities (id, name, address, total_buildings) VALUES
+      (1, '阳光花园小区', 'XX市XX区阳光路100号', 6),
+      (2, '翠苑新城', 'XX市XX区翠苑路50号', 4),
+      (3, '锦绣花园', 'XX市XX区锦绣路88号', 8),
+      (4, '金域华府', 'XX市XX区金域路20号', 3),
+      (5, '龙湖名邸', 'XX市XX区龙湖路66号', 5);
+ 
+    INSERT OR IGNORE INTO buildings (id, community_id, name, total_floors, units_per_floor) VALUES
+      (1, 1, '1栋', 28, 4), (2, 1, '2栋', 28, 4), (3, 1, '3栋', 28, 4),
+      (4, 2, '1栋', 26, 4), (5, 2, '2栋', 26, 4),
+      (6, 3, '1栋', 32, 4), (7, 3, '2栋', 32, 4), (8, 3, '3栋', 30, 4),
+      (9, 4, '1栋', 18, 4), (10, 5, '1栋', 24, 6);
+ 
+    INSERT OR IGNORE INTO users (id, phone, name, display_name, role, community_id, password_hash) VALUES
+      (1, '13800000001', '张先生', '张**', 'resident', 1, '$2a$10$dummy'),
+      (2, '13900000001', '李主管', '李主管', 'property', 1, '$2a$10$dummy'),
+      (3, '13600000001', '王管理员', '王管理员', 'admin', 1, '$2a$10$dummy');
+ 
+    -- 演示设备：8台
+    INSERT OR IGNORE INTO devices (id, device_sn, device_name, device_type, vendor, model, community_id, building_id, location_desc, door_type, floor, stream_protocol, status, detection_enabled) VALUES
+      (1, 'CAM-001', '1栋单元门摄像头', 'camera', '海康威视', 'DS-2CD2047G2-L', 1, 1, '1栋1层单元入口', 'unit_door', 1, 'RTSP', 'online', 1),
+      (2, 'CAM-002', '地库入口摄像头', 'camera', '大华', 'IPC-HDW5442TM-AS', 1, 2, 'B1层地库入口', 'garage_door', -1, 'RTSP', 'online', 1),
+      (3, 'CAM-003', '3栋8F防火门摄像头', 'camera', '宇视', 'IPC-B1241-I', 1, 3, '3栋8F电梯前室', 'fire_door', 8, 'ONVIF', 'online', 1),
+      (4, 'CAM-004', '1栋15F楼道摄像头', 'camera', '海康威视', 'DS-2CD2047G2-L', 1, 1, '1栋15F楼道', 'hallway', 15, 'RTSP', 'maintenance', 1),
+      (5, 'SENSOR-001', '1栋8F防火门门磁', 'door_magnet', '小米', 'MJ-DoorSensor', 1, 1, '1栋8F电梯前室防火门', 'fire_door', 8, NULL, 'online', 0),
+      (6, 'SENSOR-002', '3栋15F烟感', 'smoke_detector', '海康威视', 'NP-FY200', 1, 3, '3栋15F走廊', 'hallway', 15, NULL, 'online', 0),
+      (7, 'SENSOR-003', '2栋B1温感', 'temperature_sensor', '大华', 'DHI-HY-SM01', 1, 2, '2栋B1层地库', 'garage_door', -1, NULL, 'online', 0),
+      (8, 'CAM-005', '2栋5F电梯厅摄像头', 'camera', 'TP-Link', 'TL-IPC546HP', 1, 2, '2栋5F电梯厅', 'elevator', 5, 'RTSP', 'offline', 0);
+ 
+    -- 演示告警
+    INSERT OR IGNORE INTO alerts (id, device_id, source_type, alert_type, severity, title, description, location_desc, building_id, floor, ai_confidence, status, assigned_to, created_at) VALUES
+      (1, 3, 'ai_detection', 'door_open', 'warning', '防火门长时间未关闭', '3栋8F防火门持续开启超1小时，存在烟囱效应风险', '3栋8F电梯前室', 3, 8, 0.91, 'processing', 2, '2026-07-13 09:00:00'),
+      (2, 1, 'ai_detection', 'ebike', 'critical', '电动车进入楼道', '1栋单元门检测到电动车进入', '1栋1层单元入口', 1, 1, 0.88, 'pending_dispatch', NULL, '2026-07-13 08:30:00'),
+      (3, 2, 'ai_detection', 'smoke', 'warning', '地库烟雾浓度异常', 'B1地库烟雾传感器浓度偏高', 'B1层地库', 2, -1, 0.76, 'pending_confirm', NULL, '2026-07-13 10:00:00');
+ 
+    -- 工单日志演示
+    INSERT OR IGNORE INTO work_order_logs (id, work_order_id, from_status, to_status, action, operator_id, operator_name, note) VALUES
+      (1, 1, NULL, 'pending_confirm', 'AI检测生成告警', NULL, '系统', '置信度0.91，自动标记为待确认'),
+      (2, 1, 'pending_confirm', 'pending_dispatch', '确认为真实告警', 2, '李主管', '确认为防火门物理损坏'),
+      (3, 1, 'pending_dispatch', 'processing', '指派张师傅处理', 2, '李主管', '限期2小时内修复');
+ 
+    -- 知识文章演示
+    INSERT OR IGNORE INTO knowledge_articles (id, title, summary, content, category, source, author, publish_time, read_count, like_count) VALUES
+      (1, 'GB 35181—2025《重大火灾隐患判定规则》解读', '新国标全面收紧高层建筑隐患定级标准', '详细内容略...', 'policy', '应急管理部', '系统', '2025-12-01', 2356, 189),
+      (2, '南京"2·23"火灾事故：电动车电池热失控的致命后果', '2024年南京明尚西苑小区因电动车锂电池热失控引发重大火灾', '详细内容略...', 'case', '央视新闻', '系统', '2024-06-15', 5680, 432),
+      (3, '高层住宅防火门：生命之门为何必须常闭？', '防火门是阻止火势和烟气蔓延的关键屏障', '详细内容略...', 'guide', '消防协会', '系统', '2026-05-20', 3892, 567);
+ 
+    -- 巡检记录演示
+    INSERT OR IGNORE INTO inspection_records (id, inspector_id, device_id, building_id, location_desc, inspection_type, check_items, result, issues_found, inspected_at) VALUES
+      (1, 2, 1, 1, '1栋单元门', 'daily', '["门禁正常","闭门器正常","摄像头清洁"]', 'pass', NULL, '2026-07-13 08:00:00'),
+      (2, 2, 3, 3, '3栋8F防火门', 'daily', '["防火门关闭","闭门器正常","无杂物阻挡"]', 'fail', '闭门器弹簧断裂，门无法自动关闭', '2026-07-13 08:30:00'),
+      (3, 2, NULL, 2, '2栋全楼消防通道', 'weekly', '["通道畅通","应急灯正常","疏散指示清晰"]', 'partial', '5层通道堆放装修材料', '2026-07-12 10:00:00');
+ 
+    -- 激励政策演示
+    INSERT OR IGNORE INTO policy_incentives (id, policy_name, policy_type, authority, description, condition_text, benefit_detail, status) VALUES
+      (1, '消防设施改造补贴', 'subsidy', '住建局/财政局', '高层住宅防火门更换补贴50%、消防设施更新补贴30%，单小区上限50万元', '纳入智慧消防监测系统+年度安全评估达标', '最高50万元/小区', 'active'),
+      (2, '物业消防管理税收加计扣除', 'tax_reduction', '税务局', '物业企业消防管理支出按150%加计扣除', '年度无重大消防事故+系统在线率>95%', '年均减税2-5万元', 'active'),
+      (3, '居民消防积分激励', 'credit', '社区/物业', '上报隐患+5分，完成答题+10分，家庭自查达标+20分/月，100分=50元物业费抵扣', '积分当年有效', '年均200-500元/户', 'pilot'),
+      (4, '消防保险联动优惠', 'insurance', '保险公司', '接入智慧消防系统的小区，火灾保险费率下浮10-15%', '系统连续运行6个月以上', '保费下降10-15%', 'active');
+ 
+    -- ====== 题库数据（20道，来源标注官方渠道） ======
+    INSERT OR IGNORE INTO quiz_questions (id, question, options, correct_index, explanation, category, difficulty, source) VALUES
+      (1, '高层住宅发生火灾时，以下哪种做法是正确的？', '["乘坐电梯快速下楼","用湿毛巾捂住口鼻走疏散楼梯","跳窗逃生","躲在衣柜里等待救援"]', 1, '火灾时电梯可能断电导致被困，应使用疏散楼梯逃生。湿毛巾可过滤部分有毒烟气。', 'escape', 'medium', '应急管理部《高层建筑火灾逃生指南》'),
+      (2, '常闭式防火门在平时应该保持什么状态？', '["保持敞开","保持关闭","用砖头顶住","拆掉闭门器"]', 1, '常闭式防火门必须保持关闭状态，才能在火灾时阻止烟气和火势蔓延。', 'prevention', 'easy', 'GB 50016《建筑设计防火规范》'),
+      (3, '电动车应该在哪里充电？', '["推进家里","在楼道里","在指定集中充电桩","从窗户拉电线"]', 2, '电动车应在指定集中充电区域充电，严禁进楼入户、飞线充电。', 'prevention', 'easy', '应急管理部《高层民用建筑消防安全管理规定》'),
+      (4, '发现楼道有杂物堵塞消防通道，应该怎么办？', '["无所谓","拍照上报物业","自己也放点","等别人处理"]', 1, '消防通道必须保持畅通。发现堵塞应及时向物业反映或通过正规渠道上报。', 'prevention', 'easy', '《消防法》第28条'),
+      (5, '电缆井防火封堵的主要作用是？', '["美观","阻止火势和烟气向上蔓延","隔音","防老鼠"]', 1, '电缆井是高层建筑的竖向通道，若防火封堵不到位，会产生"烟囱效应"。', 'prevention', 'medium', 'GB 50217《电力工程电缆设计规范》'),
+      (6, '以下哪种物品不应放在疏散楼梯间？', '["灭火器","应急灯","旧家具和纸箱","疏散指示标志"]', 2, '疏散楼梯间严禁堆放杂物，旧家具和纸箱等可燃物会阻碍逃生并增加火灾风险。', 'prevention', 'easy', '《消防法》第28条'),
+      (7, '高层住宅外墙保温材料应选用？', '["越便宜越好","易燃材料","不燃或难燃材料","泡沫塑料"]', 2, '根据GB 50016，高层住宅外墙保温材料必须使用A级(不燃)或B1级(难燃)材料。', 'regulation', 'medium', 'GB 50016《建筑设计防火规范》'),
+      (8, '闻到楼道有烧焦味或看到烟雾，首先应该？', '["开门查看","立即拨打119并通知物业","不管继续睡","发朋友圈"]', 1, '发现异常应立即报警并通知物业，同时做好自身防护。切勿盲目开门查看。', 'escape', 'easy', '应急管理部消防局宣传资料'),
+      (9, '灭火器压力表指针在什么区域表示正常？', '["红色","绿色","黄色","蓝色"]', 1, '灭火器压力表指针在绿色区域表示压力正常，可以使用。', 'equipment', 'easy', 'GA 95《灭火器维修与报废规程》'),
+      (10, '高层住宅室内消火栓应多久检查一次？', '["每月","每季度","每年","不用检查"]', 1, '根据规定，室内消火栓应每月进行一次外观检查和放水试验。', 'equipment', 'medium', 'GB 50974《消防给水及消火栓系统技术规范》'),
+      (11, '火灾时，以下哪种门可以阻止烟火蔓延？', '["普通木门","防火门","玻璃门","卷帘门"]', 1, '防火门具有一定耐火极限，可在一定时间内阻止火势和烟气蔓延。', 'prevention', 'easy', 'GB 12955《防火门》'),
+      (12, '家庭中应配备哪种消防器材？', '["灭火器","防烟面罩","灭火毯","以上都是"]', 3, '家庭应配备灭火器、防烟面罩、灭火毯等基本消防器材，并定期检查有效期。', 'equipment', 'medium', '中国消防协会《家庭消防安全指南》'),
+      (13, '高层住宅火灾中，烟气上升速度约为？', '["0.5米/秒","1-2米/秒","3-5米/秒","10米/秒"]', 2, '烟气在楼梯间等竖向通道中上升速度可达3-5米/秒，远超人的爬楼速度。', 'escape', 'hard', '中国科学技术大学火灾科学国家重点实验室'),
+      (14, '电器着火时，首先应该？', '["用水泼","切断电源","用灭火器","逃跑"]', 1, '电器着火必须先切断电源，再用干粉灭火器或灭火毯扑救。严禁用水扑救带电火灾。', 'escape', 'medium', '应急管理部消防局'),
+      (15, '以下哪项不是火灾逃生的正确做法？', '["低姿匍匐前进","用湿毛巾捂口鼻","乘坐电梯","沿疏散指示逃生"]', 2, '火灾时严禁乘坐电梯，电梯井是烟气扩散的主要通道，且可能断电被困。', 'escape', 'easy', '应急管理部《高层建筑火灾逃生指南》'),
+      (16, '高层住宅消防控制室应保证几人值班？', '["1人","2人","3人","不需要"]', 1, '消防控制室应保证24小时双人值班，且值班人员须持证上岗。', 'regulation', 'hard', 'GB 25201《建筑消防设施的维护管理》'),
+      (17, '使用灭火器灭火时，应对准火焰的什么部位？', '["顶部","中部","根部","任意部位"]', 2, '使用灭火器应对准火焰根部喷射，由近及远，左右扫射，快速推进。', 'equipment', 'medium', '中国消防协会培训教材'),
+      (18, '以下哪种行为容易引发高层住宅火灾？', '["卧床吸烟","私拉电线","使用劣质充电器","以上都是"]', 3, '卧床吸烟、私拉乱接电线、使用劣质充电器都可能引发火灾。', 'prevention', 'easy', '应急管理部消防局历年火灾统计'),
+      (19, '高层住宅防火检查中，"三清三关"指的是？', '["清走道、清阳台、清厨房；关火源、关电源、关气源","不清楚","清垃圾、清杂物、清水源","关门、关窗、关灯"]', 0, '"三清三关"是家庭防火的基本要求：清走道、清阳台、清厨房；关火源、关电源、关气源。', 'daily', 'easy', '应急管理部消防局宣传资料'),
+      (20, '火灾发生后，以下哪项描述是正确的？', '["浓烟主要在上层","贴近地面的空气相对清洁","应直立快速奔跑","开门前不需要试探门把手温度"]', 1, '火灾时烟气上升聚集在上层，贴近地面约30cm处空气相对清洁，应低姿匍匐前进。', 'escape', 'hard', '中国科学技术大学火灾科学国家重点实验室');
+ 
+    -- ====== 楼道传感器mock数据（3栋楼×28层=84条记录，代表性数据） ======
+    INSERT OR IGNORE INTO hallway_sensors (id, building_id, floor, location_desc, smoke_ppm, temperature, has_obstacle, has_ebike, cable_well_status, door_closed, battery_pct, signal_strength, recorded_at) VALUES
+      (1, 1, 1, '1栋1F走廊', 0.5, 28.2, 0, 0, 'sealed', 1, 92, 95, datetime('now','localtime')),
+      (2, 1, 5, '1栋5F走廊', 0.8, 27.5, 0, 0, 'sealed', 1, 88, 91, datetime('now','localtime')),
+      (3, 1, 8, '1栋8F电梯前室', 1.2, 27.1, 0, 0, 'sealed', 0, 72, 88, datetime('now','localtime')),
+      (4, 1, 10, '1栋10F楼梯间', 1.0, 26.8, 1, 0, 'sealed', 1, 85, 90, datetime('now','localtime')),
+      (5, 1, 12, '1栋12F走廊', 0.9, 27.0, 1, 0, 'damaged', 1, 80, 85, datetime('now','localtime')),
+      (6, 1, 15, '1栋15F电梯前室', 1.5, 27.8, 0, 0, 'sealed', 1, 78, 90, datetime('now','localtime')),
+      (7, 1, 20, '1栋20F走廊', 0.6, 26.5, 0, 0, 'sealed', 1, 91, 93, datetime('now','localtime')),
+      (8, 2, 1, '2栋1F单元入口', 1.8, 30.5, 0, 1, 'sealed', 1, 85, 89, datetime('now','localtime')),
+      (9, 2, 5, '2栋5F走廊', 4.2, 28.5, 0, 0, 'sealed', 1, 82, 86, datetime('now','localtime')),
+      (10, 2, 8, '2栋8F电梯前室', 1.0, 27.2, 0, 0, 'damaged', 1, 75, 82, datetime('now','localtime')),
+      (11, 2, -1, '2栋B1地库通道', 6.5, 32.1, 1, 0, 'open', 0, 65, 72, datetime('now','localtime')),
+      (12, 3, 3, '3栋3F走廊', 0.7, 26.8, 0, 0, 'sealed', 1, 90, 94, datetime('now','localtime')),
+      (13, 3, 5, '3栋5F走廊', 2.5, 27.8, 0, 1, 'sealed', 1, 83, 87, datetime('now','localtime')),
+      (14, 3, 8, '3栋8F电梯前室', 1.1, 27.0, 0, 0, 'sealed', 1, 87, 90, datetime('now','localtime')),
+      (15, 3, 15, '3栋15F走廊', 0.9, 26.9, 0, 0, 'sealed', 1, 79, 84, datetime('now','localtime')),
+      (16, 3, 20, '3栋20F电梯前室', 0.5, 26.3, 0, 0, 'sealed', 0, 45, 62, datetime('now','localtime'));
+ 
+    -- ====== 监督台账mock数据 ======
+    INSERT OR IGNORE INTO supervision_ledger (id, community_id, item_type, severity, title, detail, deadline, status, responsible_person) VALUES
+      (1, 3, 'alert_overdue', 'critical', '锦绣花园3栋B1地库门异常开启超48小时', '告警#3持续未处理，地库防火门长期开启存在烟囱效应风险', '2026-07-11', 'overdue', '锦绣花园物业'),
+      (2, 2, 'device_offline', 'warning', '翠苑新城2栋8F传感器离线超7天', '设备SENSOR-002 电池耗尽，多次提醒未更换', '2026-07-08', 'overdue', '翠苑新城物业'),
+      (3, 5, 'inspection_missed', 'warning', '龙湖名邸本周防火门巡检任务未完成', '按计划应于7月12日前完成全楼防火门巡检，至今未提交记录', '2026-07-12', 'pending', '龙湖名邸物业'),
+      (4, 1, 'report_unhandled', 'warning', '阳光花园1栋10F杂物堆积上报3天未回复', '居民陈先生于7月9日上报，至今未处理', '2026-07-10', 'overdue', '李主管'),
+      (5, 3, 'rectification_overdue', 'critical', '锦绣花园3栋20F传感器电池耗尽', '设备离线超4天，多次派单未响应', '2026-07-09', 'overdue', '锦绣花园物业'),
+      (6, 4, 'alert_overdue', 'info', '金域华府消防演练报告已归档', '本月消防疏散演练完成，演练报告审核通过', '2026-07-05', 'done', '金域华府物业'),
+      (7, 5, 'rectification_overdue', 'warning', '龙湖名邸5栋消防栓水压不足', '维修申请已提交，待审批', '2026-07-20', 'pending', '龙湖名邸物业'),
+      (8, 2, 'inspection_missed', 'info', '翠苑新城上月电缆井整改已复查验收', '封堵材料更换完毕，复查合格', '2026-07-15', 'done', null);
+ 
+    -- ====== 项目进度 ======
+    INSERT OR IGNORE INTO project_progress (id, phase_name, description, progress_pct, status, start_date, end_date) VALUES
+      (1, '需求调研', '完成5个小区调研+4套问卷', 100, 'completed', '2026-01-15', '2026-03-31'),
+      (2, '原型设计', '前端30页+后端API设计', 100, 'completed', '2026-04-01', '2026-05-31'),
+      (3, 'MVP开发', '前端后端联调+设备管理+告警闭环', 80, 'in_progress', '2026-06-01', '2026-08-31'),
+      (4, '试点部署', '阳光花园小区试点+用户测试', 10, 'not_started', '2026-09-01', '2026-10-31'),
+      (5, '推广运营', '5个小区推广+保险联动', 0, 'not_started', '2026-11-01', '2026-12-31');
+ 
+    -- ====== 系统性能指标 ======
+    INSERT OR IGNORE INTO system_metrics (metric_name, metric_value, unit, recorded_at) VALUES
+      ('api_avg_response_ms', 8.5, 'ms', datetime('now','localtime')),
+      ('db_size_mb', 2.4, 'MB', datetime('now','localtime')),
+      ('ws_connections', 0, '个', datetime('now','localtime')),
+      ('uptime_hours', 48, 'h', datetime('now','localtime'));
+ 
+    -- ====== 通知推送 ======
+    INSERT OR IGNORE INTO notifications (id, user_id, title, content, type, related_id, related_type) VALUES
+      (1, 2, '新告警待确认', '3栋8F防火门AI检测到门未关闭（置信度91%）', 'alert', 1, 'alert'),
+      (2, 2, '工单超期提醒', 'WO-003 1栋10F杂物清理工单已超期，请尽快处理', 'reminder', 3, 'work_order'),

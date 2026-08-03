@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>高层住宅智慧消防监测系统 V1.0 — 用户手册</title>
+<style>
+  @page { size: A4; margin: 2.5cm; }
+  body { font-family: "SimSun", "Microsoft YaHei", serif; font-size: 14px; line-height: 2; max-width: 700px; margin: 0 auto; padding: 20px; }
+  h1 { text-align: center; font-size: 22px; font-family: "SimHei", "Microsoft YaHei", sans-serif; margin: 30px 0 10px; }
+  h2 { font-size: 16px; font-family: "SimHei", sans-serif; border-bottom: 1px solid #333; padding-bottom: 4px; margin: 24px 0 12px; }
+  h3 { font-size: 14px; font-family: "SimHei", sans-serif; margin: 16px 0 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  th, td { border: 1px solid #333; padding: 6px 10px; text-align: left; font-size: 13px; }
+  th { background: #f0f0f0; font-weight: bold; }
+  p { text-indent: 2em; margin: 6px 0; }
+  .no-indent { text-indent: 0; }
+  .center { text-align: center; text-indent: 0; }
+  .page-break { page-break-after: always; }
+  ul, ol { margin: 6px 0 6px 2em; }
+  li { margin: 2px 0; }
+  code { background: #f5f5f5; padding: 1px 4px; font-family: "Courier New", monospace; font-size: 12px; }
+  .cover { text-align: center; margin: 80px 0; }
+  .cover h1 { font-size: 26px; margin-bottom: 8px; }
+  .cover p { text-indent: 0; margin: 4px 0; }
+  .footer { text-align: center; font-size: 12px; color: #666; margin-top: 30px; }
+  .screenshot-box { border: 2px dashed #ccc; padding: 20px; margin: 10px 0; text-align: center; background: #fafafa; }
+  .screenshot-box img { max-width: 100%; border: 1px solid #ddd; }
+  .screenshot-title { font-weight: bold; font-size: 13px; margin-bottom: 4px; text-indent: 0; }
+  .checklist { list-style: none; padding: 0; }
+  .checklist li { padding: 4px 0; }
+  .checklist li::before { content: "□ "; }
+</style>
+</head>
+<body>
+
+<!-- ====== 封面 ====== -->
+<div class="cover">
+  <h1>高层住宅智慧消防监测系统</h1>
+  <p style="font-size:18px;margin:10px 0">用户手册</p>
+  <p>版本号：V1.0</p>
+  <p>开发完成日期：2026年7月14日</p>
+  <p>著作权人：河南工业大学</p>
+  <p>开发者团队：李杉、杨可心、王晓丽、唐小荣、于童圆、王蔓菁、岳靓</p>
+  <p>指导教师：李小珍</p>
+</div>
+
+<div class="page-break"></div>
+
+<!-- ====== 正文 ====== -->
+<h1>一、软件概述</h1>
+
+<h2>1.1 软件名称</h2>
+<p>高层住宅智慧消防监测系统（简称：智慧消防监测）</p>
+
+<h2>1.2 软件用途</h2>
+<p>本系统是一个面向高层住宅小区的消防安全智能监测与管理平台。系统连接<strong>居民、物业管理人员、政府消防管理部门</strong>三方用户。系统通过统一设备接入层管理摄像头、传感器、门磁等物联网设备，搭载自研画面检测模块实现隐患自动识别，经过告警生成、工单派发、整改处置、复核销项的闭环处置流程，服务于高层住宅日常消防安全监测与多角色协同处置。</p>
+
+<h2>1.3 主要功能</h2>
+<table>
+  <tr><th>功能模块</th><th>说明</th></tr>
+  <tr><td>用户认证</td><td>三端统一登录注册，JWT令牌认证，角色权限控制（居民/物业/管理）</td></tr>
+  <tr><td>设备管理</td><td>统一管理摄像头、传感器、门磁、烟感、温感5种设备类型，支持RTSP/ONVIF等8种视频协议</td></tr>
+  <tr><td>三门监测</td><td>实时监测防火门、单元门、地库门的开关状态、温度、烟雾浓度</td></tr>
+  <tr><td>楼道安全</td><td>楼道传感器数据采集：烟雾浓度、温度、杂物堆积检测、电动车入楼检测、电缆井封堵状态</td></tr>
+  <tr><td>画面风险监测</td><td>多路摄像头实时画面、风险标记框可视化、检测日志、火警联动报警</td></tr>
+  <tr><td>告警中心</td><td>7状态告警流转：待确认→待派单→处理中→待复核→已完成/误报/超时</td></tr>
+  <tr><td>工单闭环</td><td>隐患整改全流程：风险判级→责任分派→整改跟踪→复核销项→留痕统计</td></tr>
+  <tr><td>隐患上报</td><td>居民拍照上报消防隐患，支持图片上传、匿名展示、点赞评论互动</td></tr>
+  <tr><td>消防知识</td><td>消防知识文章库，分类浏览（政策法规/火灾案例/安全指南/技术前沿/实时热点）</td></tr>
+  <tr><td>消防答题</td><td>20道消防安全知识题库，随机抽题考核，含答案解析和来源标注</td></tr>
+  <tr><td>巡检管理</td><td>物业巡检记录管理，支持每日/每周/每月/专项/紧急5种巡检类型</td></tr>
+  <tr><td>值班管理</td><td>物业值班排班表，支持早中晚三班次，责任到人，居民可查看</td></tr>
+  <tr><td>财税激励</td><td>激励政策库（补贴/税收/保险/积分），治理成效评估，投入收益测算</td></tr>
+  <tr><td>政策模拟</td><td>可调节政策参数（补贴比例/覆盖率/处罚力度），实时计算效果预测</td></tr>
+  <tr><td>多小区管理</td><td>管理端多小区辖区总览、安全排名、监督台账（逾期跟踪）</td></tr>
+  <tr><td>数据分析</td><td>月度安全趋势图表、告警类型分布分析、小区安全对比</td></tr>
+  <tr><td>内容审核</td><td>敏感词自动过滤，变体识别，累计违规自动禁言</td></tr>
+  <tr><td>数据安全</td><td>bcrypt密码加密、JWT认证、RBAC三级权限、审计日志不可删除、居民匿名脱敏</td></tr>
+</table>
+
+<div class="page-break"></div>
+
+<h1>二、运行环境</h1>
+
+<h2>2.1 硬件环境</h2>
+<table>
+  <tr><th>项目</th><th>最低配置</th><th>推荐配置</th></tr>
+  <tr><td>CPU</td><td>双核 2.0GHz</td><td>四核 3.0GHz+</td></tr>
+  <tr><td>内存</td><td>4GB</td><td>8GB+</td></tr>
+  <tr><td>硬盘</td><td>10GB 可用空间</td><td>50GB SSD</td></tr>
+  <tr><td>网络</td><td>宽带连接</td><td>100Mbps+</td></tr>
+</table>
+
+<h2>2.2 软件环境</h2>
+<table>
+  <tr><th>项目</th><th>要求</th></tr>
+  <tr><td>操作系统</td><td>Windows 10/11、Linux（Ubuntu 20.04+）、macOS 12+</td></tr>
+  <tr><td>运行时</td><td>Node.js v18.0.0 或更高版本</td></tr>
+  <tr><td>数据库</td><td>SQLite 3（内嵌，无需安装）</td></tr>
+  <tr><td>浏览器</td><td>Chrome 90+、Edge 90+、Safari 14+</td></tr>
+  <tr><td>包管理器</td><td>npm 8.0.0+</td></tr>
+</table>
+
+<h2>2.3 依赖库</h2>
+<p class="no-indent"><strong>前端依赖：</strong>Vue 3、TypeScript、Vite、Pinia（状态管理）、Vue Router（路由）</p>
+<p class="no-indent"><strong>后端依赖：</strong>Express、better-sqlite3、jsonwebtoken、bcryptjs、multer、ws（WebSocket）、helmet、cors</p>
+
+<div class="page-break"></div>
+
+<h1>三、安装与启动</h1>
+
+<h2>3.1 安装步骤</h2>
+<ol>
+  <li>确保已安装 Node.js v18+ 和 npm</li>
+  <li>打开终端，进入项目根目录 <code>smart-sandoor-app</code></li>
+  <li>安装前端依赖：<code>npm install</code></li>
+  <li>进入后端目录：<code>cd backend</code></li>
+  <li>安装后端依赖：<code>npm install</code></li>
+  <li>编译后端：<code>npx tsc</code></li>
+  <li>返回根目录：<code>cd ..</code></li>
+</ol>
+
+<h2>3.2 启动运行</h2>
+<p><strong>方式一：分别启动</strong></p>
+<ol>
+  <li>终端1（启动后端）：<code>cd backend && node dist/index.js</code></li>
+  <li>终端2（启动前端）：<code>npm run dev</code></li>
+  <li>浏览器打开显示的地址（通常为 http://localhost:5173）</li>
+</ol>
+<p><strong>方式二：一键启动（Windows）</strong></p>
+<ol>
+  <li>双击项目根目录下的 <code>start-dev.bat</code> 文件</li>
+  <li>浏览器自动打开 http://localhost:5173</li>
+</ol>
+
+<h2>3.3 登录系统</h2>
+<table>
+  <tr><th>账号</th><th>密码</th><th>角色</th><th>说明</th></tr>
+  <tr><td>resident</td><td>123456</td><td>居民端</td><td>查看设备状态、上报隐患、学习知识</td></tr>
+  <tr><td>property</td><td>123456</td><td>物业端</td><td>管理设备、处理告警和工单</td></tr>
+  <tr><td>admin</td><td>123456</td><td>管理端</td><td>辖区总览、监督台账、数据分析</td></tr>
+</table>
+<p>新用户可点击登录页的「注册」标签，填写手机号和姓名完成注册。</p>
+
+<div class="page-break"></div>
+
+<h1>四、功能操作说明</h1>
+
+<h2>4.1 居民端操作</h2>
+<h3>4.1.1 首页仪表盘</h3>
+<p>登录后默认进入首页，显示小区安全指数评分、三门设备状态概览（防火门/单元门/地库门正常数）、最新告警列表、快速入口（三门监测、楼道安全、告警中心、隐患上报）。</p>
+
+<h3>4.1.2 社区动态</h3>
+<p>底部导航点击「社区」进入。可查看邻居匿名上报的消防安全隐患动态，支持点赞和评论互动。系统自动过滤违规言论。物业回复带绿色标识区分。</p>
+
+<h3>4.1.3 隐患上报</h3>
+<p>底部导航点击「上报」进入。选择隐患类型（防火门未关闭/楼道杂物/电动车进楼/异常烟雾/电缆井问题/消防设施损坏/其他），填写详细描述和位置，支持拍照上传（最多3张）。提交后物业端实时接收。</p>
+
+<h3>4.1.4 消防知识</h3>
+<p>底部导航点击「知识」进入。可按分类浏览消防知识文章（政策法规/火灾案例/安全指南/技术前沿/实时热点）。点击顶部答题入口进入消防知识考核，系统随机抽取20道题目，答题后显示分数和正确答案解析。</p>
+
+<h3>4.1.5 个人中心</h3>
+<p>底部导航点击「我的」进入。查看消防信用积分、上报记录、答题成绩。可查看值班表与物业通讯录。点击「退出登录」可切换账号。</p>
+
+<h2>4.2 物业端操作</h2>
+<h3>4.2.1 工作台</h3>
+<p>登录后默认进入物业工作台。显示待处理告警数、居民上报待办数、异常设备数。展示今日巡检任务清单、AI监控快览、降本增效经济账。可查看最近处理动态时间线。</p>
+
+<h3>4.2.2 设备管理</h3>
+<p>点击底部「设备」进入。展示所有已接入设备列表（摄像头/传感器/门磁/烟感/温感），可按类型和状态筛选。点击「添加设备」可接入新设备：填写设备名称、类型、品牌、楼栋、门类型、视频协议、拉流地址、告警阈值。支持「测试连接」和「模拟画面检测」操作。</p>
+
+<h3>4.2.3 工单中心</h3>
+<p>点击底部「工单」进入。展示所有隐患整改工单，支持按处理状态筛选。点击进入工单详情可查看完整处置流转记录（画面检测生成→风险判级→责任分派→整改中→待复核→已销项）。每一步操作均有时间、操作人记录。</p>
+
+<h3>4.2.4 画面风险监测</h3>
+<p>点击底部可进入监控页面（如配置）。包含实时监控（电脑摄像头+风险标记框可视化）、摄像头管理（7种协议接入配置）、三门联动（4个跨摄像头协作场景）、火警联动报警（6步应急响应流程演示）。</p>
+
+<h3>4.2.5 告警处理</h3>
+<p>点击底部「告警」进入。告警按状态分Tab展示（待处理/处理中/已解决）。可查看告警详情，执行接单处理、标记解决等操作。</p>
+
+<h2>4.3 管理端操作</h2>
+<h3>4.3.1 辖区总览</h3>
+<p>登录后进入管理端，默认显示辖区总览。展示管辖各小区的安全指数排名、宏观统计数据。标识需要重点关注的小区。</p>
+
+<h3>4.3.2 监督台账</h3>
+<p>点击底部「监督」进入。展示各小区告警超期、设备离线、巡检缺失等监督事项。可按状态筛选，查看逾期天数。</p>
+
+<h3>4.3.3 数据分析</h3>
+<p>点击底部「分析」进入。展示月度安全趋势图、告警类型分布分析、各小区安全对比表。</p>
+
+<h3>4.3.4 政策模拟</h3>
+<p>点击底部「模拟」进入。可调节补贴比例、改造覆盖率、处罚力度三个参数，实时计算隐患下降率、财政支出、社会综合效益等7项指标。</p>
+
+<div class="page-break"></div>
+
+<h1>五、数据安全说明</h1>
+
+<h2>5.1 身份认证</h2>
+<p>系统采用JWT（JSON Web Token）令牌认证机制。用户登录后服务器签发加密令牌，每次API请求需携带令牌验证身份。令牌有效期7天，过期需重新登录。</p>
+
+<h2>5.2 密码安全</h2>
+<p>用户密码采用bcrypt加盐哈希算法存储（cost=12）。密码原文不存储、不可逆、不可恢复。即使数据库泄露，攻击者也无法还原用户密码。</p>
+
+<h2>5.3 权限控制</h2>
+<p>系统实现三级RBAC（基于角色的访问控制）：居民只能查看本小区公开数据和自己的上报记录；物业人员可管理本小区设备和告警；管理员可查看跨小区聚合数据和监督台账。API层和前端路由层双重校验。</p>
+
+<h2>5.4 隐私保护</h2>
+<p>居民端社区动态匿名展示（姓名显示为"张**"格式）。物业端和管理端可查看实名信息以便追责。数据传输采用HTTPS/TLS加密。审计日志不可删除，保留180天。</p>
+
+<h2>5.5 内容审核</h2>
+<p>系统内置敏感词库，自动过滤违规内容。支持正则变体识别。连续5次违规发言自动禁言30分钟。</p>
+
+<div class="page-break"></div>
+
+<h1>六、软件运行界面截图</h1>
+<p>以下为系统实际运行界面截图（开发环境：Windows 11，Chrome浏览器，分辨率1920×1080，模拟iPhone 14移动端视图）。</p>
+
+<h2>6.1 登录与用户认证</h2>
+<div class="screenshot-box">
+  <div class="screenshot-title">图1：三端统一登录页面</div>
+  <img src="截图/三端统一登录页面.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<h2>6.2 居民端主要界面</h2>
+<div class="screenshot-box">
+  <div class="screenshot-title">图2：居民端首页仪表盘</div>
+  <img src="截图/居民端首页仪表盘.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图3：居民端社区动态（匿名互动+点赞评论）</div>
+  <img src="截图/居民端社区动态.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图4：居民端隐患上报页面</div>
+  <img src="截图/居民端隐患上报页面.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图5：居民端消防知识学习页面</div>
+  <img src="截图/居民端消防知识学习页面.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图6：居民端消防知识答题页面</div>
+  <img src="截图/居民端消防知识答题页面.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图7：居民端个人中心页面</div>
+  <img src="截图/居民端个人中心页面.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<h2>6.3 物业端主要界面</h2>
+<div class="screenshot-box">
+  <div class="screenshot-title">图8：物业端工作台（待办统计+巡检任务+降本增效）</div>
+  <img src="截图/物业端工作台.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图9：物业端设备管理中心（5种设备类型+8种协议）</div>
+  <img src="截图/物业端设备管理中心.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图10：物业端工单中心（隐患整改闭环流程）</div>
+  <img src="截图/物业端工单中心.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图11：物业端画面风险监测页面（实时画面+检测框）</div>
+  <img src="截图/物业端画面风险监测页面.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图12：物业端告警处理页面（7状态流转）</div>
+  <img src="截图/物业端告警处理.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<h2>6.4 管理端主要界面</h2>
+<div class="screenshot-box">
+  <div class="screenshot-title">图13：管理端辖区总览（多小区排名+宏观数据）</div>
+  <img src="截图/管理端辖区总览.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图14：管理端监督台账（逾期跟踪）</div>
+  <img src="截图/管理端监督台账.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图15：管理端数据分析（月度趋势+类型分布）</div>
+  <img src="截图/管理端数据分析.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<div class="screenshot-box">
+  <div class="screenshot-title">图16：管理端政策模拟沙盘</div>
+  <img src="截图/管理端政策模拟沙盘.png" style="max-width:100%;border:1px solid #ddd">
+</div>
+
+<p><strong>截图说明：</strong>以上16张截图为系统实际运行界面截图，分辨率1920×1080，模拟移动端视图。所有功能界面均可正常操作。</p>
+
+<div class="page-break"></div>
+
+<h1>七、技术特点与创新说明</h1>
+
+<h2>7.1 技术架构特点</h2>
+<ul>
+  <li><strong>前后端分离架构：</strong>前端Vue 3 + Vite，后端Express + TypeScript，通过RESTful API和WebSocket通信</li>
+  <li><strong>统一设备接入层：</strong>抽象设备管理，支持摄像头、传感器、门磁、烟感、温感5种类型，RTSP/ONVIF等8种视频协议</li>
+  <li><strong>可替换自研画面检测模块：</strong>自研画面检测模块采用接口抽象设计，当前使用模拟服务驱动业务流程，后续可无缝替换为自研检测模型等真实模型</li>
+  <li><strong>实时数据推送：</strong>WebSocket实现告警实时推送、设备状态实时更新</li>
+  <li><strong>三级权限控制：</strong>居民/物业/管理三端独立，API层和前端路由层双重RBAC权限校验</li>
+</ul>
+
+<h2>7.2 业务创新点</h2>
+<ul>
+  <li><strong>三门专题治理：</strong>聚焦防火门、单元门、地库门三类关键消防设施，实现精准监测与治理</li>
+  <li><strong>完整治理闭环：</strong>隐患发现→风险判级→责任分派→整改跟踪→复核销项→留痕统计</li>
+  <li><strong>财税激励机制：</strong>将消防安全治理与财税激励政策结合，提供投入收益测算与政策模拟</li>
+  <li><strong>社区协同：</strong>居民匿名上报+邻里互动+物业快速响应，形成多方参与的消防安全治理模式</li>
+</ul>
+
+<div class="page-break"></div>
+
+<h1>八、其他说明</h1>
+
+<h2>8.1 数据安全</h2>
+<p>本系统采用JWT令牌认证，用户密码bcrypt加盐哈希存储（不可逆），居民端信息匿名脱敏展示（姓名显示为"张**"），审计日志不可删除，内容发布自动敏感词过滤。</p>
+
+<h2>8.2 部署方式</h2>
+<p>系统支持两种部署方式：（1）Node.js直接运行（开发/测试环境）；（2）Docker Compose一键部署（生产环境）。前端静态资源通过Nginx提供，后端API通过Nginx反向代理，支持HTTPS/TLS加密传输。</p>
+
+<h2>8.3 兼容性</h2>
+<p>前端基于标准HTML5/CSS3/ES2022构建，兼容Chrome 90+、Edge 90+、Safari 14+。移动端适配375px-1920px宽度范围。数据库SQLite可在无需额外安装的情况下运行，生产环境可切换为MySQL/PostgreSQL。</p>
+
+<div class="footer">
+  <p>高层住宅智慧消防监测系统 V1.0 · 用户手册</p>
+  <p>著作权人：河南工业大学 · 2026年7月</p>
+</div>
+
+</body>
+</html>
